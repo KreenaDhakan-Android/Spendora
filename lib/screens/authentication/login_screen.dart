@@ -1,7 +1,9 @@
-
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:spendora/screens/dashboard_screen/dashboard_screen.dart';
+
 import '../../utils/app_colors.dart';
+import '../../services/google_auth_service.dart';
 import 'auth_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -32,20 +34,124 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _login() async {
     FocusScope.of(context).unfocus();
 
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
     setState(() => isLoading = true);
 
-    await Future.delayed(const Duration(seconds: 1));
+    try {
+      final UserCredential userCredential =
+      await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: emailController.text.trim(),
+        password: passwordController.text.trim(),
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    setState(() => isLoading = false);
+      final user = userCredential.user;
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const DashboardScreen(),
-      ),
-    );
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => DashboardScreen(
+            userName: user?.displayName ?? 'User',
+          ),
+        ),
+      );
+    } on FirebaseAuthException catch (e) {
+      String message;
+
+      switch (e.code) {
+        case 'user-not-found':
+          message = 'No account found with this email.';
+          break;
+        case 'wrong-password':
+          message = 'Incorrect password. Please try again.';
+          break;
+        case 'invalid-credential':
+          message = 'Invalid email or password.';
+          break;
+        case 'invalid-email':
+          message = 'Please enter a valid email address.';
+          break;
+        case 'user-disabled':
+          message = 'This account has been disabled.';
+          break;
+        case 'network-request-failed':
+          message = 'Please check your internet connection.';
+          break;
+        default:
+          message = e.message ?? 'Login failed. Please try again.';
+      }
+
+      _showMessage(message);
+    } catch (e) {
+      _showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
+    }
+  }
+
+  Future<void> _signInWithGoogle() async {
+    setState(() => isLoading = true);
+
+    try {
+      final userCredential =
+      await GoogleAuthService.signInWithGoogle();
+
+      // CHANGED: block Google accounts that were never registered via Sign Up.
+      final isNewUser =
+          userCredential.additionalUserInfo?.isNewUser ?? false;
+
+      if (isNewUser) {
+        try {
+          await userCredential.user?.delete();
+        } catch (_) {
+          // Ignore; we sign out below either way.
+        }
+        await GoogleAuthService.signOut();
+
+        if (!mounted) return;
+        _showMessage('No account found. Please sign up first.');
+        return;
+      }
+
+      if (!mounted) return;
+
+      final user = userCredential.user;
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => DashboardScreen(
+            userName: user?.displayName ?? 'User',
+          ),
+        ),
+      );
+    } on FirebaseAuthException catch (e) {
+      _showMessage(e.message ?? 'Google sign-in failed.');
+    } catch (e) {
+      debugPrint('GOOGLE SIGN-IN ERROR: $e');
+      _showMessage('Google sign-in failed. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   @override
@@ -74,8 +180,10 @@ class _LoginScreenState extends State<LoginScreen> {
             validator: (v) {
               final value = v?.trim() ?? '';
               if (value.isEmpty) return 'Please enter your email';
+
               final ok = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
                   .hasMatch(value);
+
               return ok ? null : 'Enter a valid email address';
             },
           ),
@@ -98,13 +206,21 @@ class _LoginScreenState extends State<LoginScreen> {
           Align(
             alignment: Alignment.centerRight,
             child: TextButton(
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const DashboardScreen(),
-                  ),
-                );
+              // CHANGED: send a password reset email instead of opening Dashboard.
+              onPressed: () async {
+                final email = emailController.text.trim();
+                if (email.isEmpty) {
+                  _showMessage(
+                      'Enter your email first, then tap Forgot Password.');
+                  return;
+                }
+                try {
+                  await FirebaseAuth.instance
+                      .sendPasswordResetEmail(email: email);
+                  _showMessage('Password reset email sent.');
+                } on FirebaseAuthException catch (e) {
+                  _showMessage(e.message ?? 'Could not send reset email.');
+                }
               },
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -132,7 +248,9 @@ class _LoginScreenState extends State<LoginScreen> {
           const AuthDivider(),
           const SizedBox(height: 12),
 
-          AuthGoogleButton(onTap: () {}),
+          AuthGoogleButton(
+            onTap: _signInWithGoogle,
+          ),
           const SizedBox(height: 12),
 
           AuthSwitchLink(

@@ -1,17 +1,29 @@
+
 import 'dart:math' as math;
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:csv/csv.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../../models/expense_model.dart';
+import '../../services/expense_data_service.dart';
 import '../../utils/app_colors.dart';
 import '../../widgets/bottom_nav.dart';
 
-// Data for one period (This Month / Last Month / This Year)
+// Data calculated from actual expenses for one selected period.
 class _PeriodData {
   final List<String> labels;
-  final List<int> values;
-  final int maxY;
-  final List<int> categories; // Food, Shopping, Travel, Others
-  final int avgDaily;
-  final int change; // % change vs previous period (positive = spent more)
+  final List<double> values;
+  final double maxY;
+  final List<double> categories;
+  final double avgDaily;
+  final double change;
 
   const _PeriodData({
     required this.labels,
@@ -31,46 +43,23 @@ class AnalyticsScreen extends StatefulWidget {
 }
 
 class _AnalyticsScreenState extends State<AnalyticsScreen> {
-  int selectedIndex = 1; // Analytics tab in the bottom nav
+  int selectedIndex = 1;
   int _period = 0;
 
-  static const List<String> _tabs = ['This Month', 'Last Month', 'This Year'];
+  bool _isLoading = true;
+  String? _loadError;
+
+  static const List<String> _tabs = [
+    'This Month',
+    'Last Month',
+    'This Year',
+  ];
 
   static const List<String> _categoryNames = [
     'Food',
     'Shopping',
     'Travel',
     'Others',
-  ];
-
-  static const List<_PeriodData> _data = [
-    // This Month
-    _PeriodData(
-      labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4'],
-      values: [4800, 6200, 5750, 8000],
-      maxY: 9000,
-      categories: [8500, 6200, 4000, 6050],
-      avgDaily: 825,
-      change: 12,
-    ),
-    // Last Month
-    _PeriodData(
-      labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4'],
-      values: [5100, 5900, 4800, 6300],
-      maxY: 9000,
-      categories: [7400, 5900, 3300, 5500],
-      avgDaily: 737,
-      change: -3,
-    ),
-    // This Year (last 5 months)
-    _PeriodData(
-      labels: ['Jul', 'Aug', 'Sep', 'Oct', 'Nov'],
-      values: [19800, 21300, 23400, 22100, 24750],
-      maxY: 30000,
-      categories: [82000, 61500, 48000, 54500],
-      avgDaily: 745,
-      change: 5,
-    ),
   ];
 
   List<Color> get _categoryColors => const [
@@ -80,31 +69,1181 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     AppColors.otherColor,
   ];
 
-  // Indian number format: 24750 -> ₹24,750 | 246000 -> ₹2,46,000
-  String _inr(int v) {
-    final s = v.toString();
-    if (s.length <= 3) return '₹$s';
-    final last3 = s.substring(s.length - 3);
-    final rest = s.substring(0, s.length - 3);
-    final b = StringBuffer();
-    for (int i = 0; i < rest.length; i++) {
-      if (i > 0 && (rest.length - i) % 2 == 0) b.write(',');
-      b.write(rest[i]);
-    }
-    return '₹${b.toString()},$last3';
+  @override
+  void initState() {
+    super.initState();
+    _loadExpenses();
   }
 
-  String _k(int v) {
-    if (v == 0) return '0';
-    if (v % 1000 == 0) return '${v ~/ 1000}k';
-    return '${(v / 1000).toStringAsFixed(1)}k';
+  // Load expenses from Firestore using Provider.
+  Future<void> _loadExpenses() async {
+    try {
+      await context.read<ExpenseDataService>().loadExpenses();
+
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _loadError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _loadError = 'Unable to load your expense data.';
+      });
+    }
   }
+
+  // ---------------------------------------------------------------------------
+  // Date helper
+  // ---------------------------------------------------------------------------
+
+  DateTime _dateOnly(DateTime date) {
+    return DateTime(date.year, date.month, date.day);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Get expenses for the currently selected period
+  // ---------------------------------------------------------------------------
+
+  List<Expense> _getSelectedPeriodExpenses() {
+    final now = DateTime.now();
+
+    final expenses = context.read<ExpenseDataService>().expenses;
+
+    if (_period == 0) {
+      final start = DateTime(now.year, now.month, 1);
+      final end = DateTime(now.year, now.month, now.day + 1);
+
+      return _filterExpenses(expenses, start, end);
+    }
+
+    if (_period == 1) {
+      final start = DateTime(now.year, now.month - 1, 1);
+      final end = DateTime(now.year, now.month, 1);
+
+      return _filterExpenses(expenses, start, end);
+    }
+
+    final start = DateTime(now.year, 1, 1);
+    final end = DateTime(now.year, now.month, now.day + 1);
+
+    return _filterExpenses(expenses, start, end);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Calculate analytics from actual expenses
+  // ---------------------------------------------------------------------------
+
+  _PeriodData _calculatePeriodData() {
+    final now = DateTime.now();
+
+    final expenses = context.read<ExpenseDataService>().expenses;
+
+    final currentMonthStart = DateTime(now.year, now.month, 1);
+
+    final previousMonthStart =
+    DateTime(now.year, now.month - 1, 1);
+
+    final dayAfterToday =
+    DateTime(now.year, now.month, now.day + 1);
+
+    if (_period == 0) {
+      // This Month
+      final currentExpenses = _filterExpenses(
+        expenses,
+        currentMonthStart,
+        dayAfterToday,
+      );
+
+      final previousMonthDays =
+          DateTime(now.year, now.month, 0).day;
+
+      final comparisonDays =
+      math.min(now.day, previousMonthDays);
+
+      final previousMonthComparisonEnd =
+      previousMonthStart.add(Duration(days: comparisonDays));
+
+      final previousMonthExpenses = _filterExpenses(
+        expenses,
+        previousMonthStart,
+        previousMonthComparisonEnd,
+      );
+
+      final currentTotal = _total(currentExpenses);
+      final previousTotal = _total(previousMonthExpenses);
+
+      return _buildMonthlyData(
+        currentExpenses,
+        currentTotal,
+        _percentageChange(currentTotal, previousTotal),
+        now.day,
+      );
+    }
+
+    if (_period == 1) {
+      // Last Month
+      final previousMonthOfLastMonth =
+      DateTime(previousMonthStart.year, previousMonthStart.month - 1, 1);
+
+      final currentExpenses = _filterExpenses(
+        expenses,
+        previousMonthStart,
+        currentMonthStart,
+      );
+
+      final previousExpenses = _filterExpenses(
+        expenses,
+        previousMonthOfLastMonth,
+        previousMonthStart,
+      );
+
+      final currentTotal = _total(currentExpenses);
+      final previousTotal = _total(previousExpenses);
+
+      final daysInPreviousMonth =
+          DateTime(now.year, now.month, 0).day;
+
+      return _buildMonthlyData(
+        currentExpenses,
+        currentTotal,
+        _percentageChange(currentTotal, previousTotal),
+        daysInPreviousMonth,
+      );
+    }
+
+    // This Year
+    final currentYearStart = DateTime(now.year, 1, 1);
+
+    final currentYearExpenses = _filterExpenses(
+      expenses,
+      currentYearStart,
+      dayAfterToday,
+    );
+
+    final previousYearStart = DateTime(now.year - 1, 1, 1);
+
+    final elapsedDays =
+        dayAfterToday.difference(currentYearStart).inDays;
+
+    final previousYearComparisonEnd =
+    previousYearStart.add(Duration(days: elapsedDays));
+
+    final previousYearExpenses = _filterExpenses(
+      expenses,
+      previousYearStart,
+      previousYearComparisonEnd,
+    );
+
+    final currentTotal = _total(currentYearExpenses);
+    final previousTotal = _total(previousYearExpenses);
+
+    return _buildYearlyData(
+      currentYearExpenses,
+      currentTotal,
+      _percentageChange(currentTotal, previousTotal),
+      elapsedDays,
+    );
+  }
+
+  // Get expenses within a date range.
+  // The start date is included and the end date is excluded.
+  List<Expense> _filterExpenses(
+      List<Expense> expenses,
+      DateTime start,
+      DateTime end,
+      ) {
+    final startDate = _dateOnly(start);
+    final endDate = _dateOnly(end);
+
+    return expenses.where((expense) {
+      final expenseDate = _dateOnly(expense.date);
+
+      return !expenseDate.isBefore(startDate) &&
+          expenseDate.isBefore(endDate);
+    }).toList();
+  }
+
+  double _total(List<Expense> expenses) {
+    return expenses.fold<double>(
+      0,
+          (sum, expense) => sum + expense.amount.toDouble(),
+    );
+  }
+
+  // Calculate percentage change without dividing by zero.
+  double _percentageChange(double current, double previous) {
+    if (previous == 0) {
+      return current == 0 ? 0 : 100;
+    }
+
+    return ((current - previous) / previous) * 100;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Monthly analytics
+  // ---------------------------------------------------------------------------
+
+  _PeriodData _buildMonthlyData(
+      List<Expense> expenses,
+      double total,
+      double change,
+      int elapsedDays,
+      ) {
+    final weeklyValues = List<double>.filled(5, 0);
+
+    for (final expense in expenses) {
+      final weekIndex = (expense.date.day - 1) ~/ 7;
+
+      if (weekIndex >= 0 && weekIndex < weeklyValues.length) {
+        weeklyValues[weekIndex] += expense.amount.toDouble();
+      }
+    }
+
+    final categories = _calculateCategories(expenses);
+
+    final avgDaily = elapsedDays == 0 ? 0.0 : total / elapsedDays;
+
+    return _PeriodData(
+      labels: const [
+        'Week 1',
+        'Week 2',
+        'Week 3',
+        'Week 4',
+        'Week 5',
+      ],
+      values: weeklyValues,
+      maxY: _calculateMaxY(weeklyValues),
+      categories: categories,
+      avgDaily: avgDaily,
+      change: change,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Yearly analytics
+  // ---------------------------------------------------------------------------
+
+  _PeriodData _buildYearlyData(
+      List<Expense> expenses,
+      double total,
+      double change,
+      int elapsedDays,
+      ) {
+    final monthlyValues = List<double>.filled(12, 0);
+
+    for (final expense in expenses) {
+      final monthIndex = expense.date.month - 1;
+
+      if (monthIndex >= 0 && monthIndex < monthlyValues.length) {
+        monthlyValues[monthIndex] += expense.amount.toDouble();
+      }
+    }
+
+    final categories = _calculateCategories(expenses);
+
+    final avgDaily = elapsedDays == 0 ? 0.0 : total / elapsedDays;
+
+    return _PeriodData(
+      labels: const [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ],
+      values: monthlyValues,
+      maxY: _calculateMaxY(monthlyValues),
+      categories: categories,
+      avgDaily: avgDaily,
+      change: change,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Category calculations
+  // ---------------------------------------------------------------------------
+
+  List<double> _calculateCategories(List<Expense> expenses) {
+    double food = 0;
+    double shopping = 0;
+    double travel = 0;
+    double others = 0;
+
+    for (final expense in expenses) {
+      final category = expense.category.trim().toLowerCase();
+      final amount = expense.amount.toDouble();
+
+      if (category == 'food') {
+        food += amount;
+      } else if (category == 'shopping') {
+        shopping += amount;
+      } else if (category == 'travel') {
+        travel += amount;
+      } else {
+        others += amount;
+      }
+    }
+
+    return [
+      food,
+      shopping,
+      travel,
+      others,
+    ];
+  }
+
+  // Set a suitable chart height based on the highest value.
+  double _calculateMaxY(List<double> values) {
+    final highest = values.isEmpty ? 0.0 : values.reduce(math.max);
+
+    if (highest <= 0) return 1000;
+
+    return math.max(
+      1000,
+      (highest / 1000).ceil() * 1000,
+    ).toDouble();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Number formatting
+  // ---------------------------------------------------------------------------
+
+  // Indian number format: ₹24,750 | ₹2,46,000
+  String _inr(num value) {
+    final amount = value.toDouble();
+    final isNegative = amount < 0;
+
+    final formattedValue = amount.abs().toStringAsFixed(2);
+    final parts = formattedValue.split('.');
+
+    final integerPart = parts[0];
+    final decimalPart = parts[1];
+
+    String formattedInteger;
+
+    if (integerPart.length <= 3) {
+      formattedInteger = integerPart;
+    } else {
+      final lastThree = integerPart.substring(integerPart.length - 3);
+      final remaining = integerPart.substring(0, integerPart.length - 3);
+
+      final buffer = StringBuffer();
+
+      for (int i = 0; i < remaining.length; i++) {
+        if (i > 0 && (remaining.length - i) % 2 == 0) {
+          buffer.write(',');
+        }
+
+        buffer.write(remaining[i]);
+      }
+
+      formattedInteger = '${buffer.toString()},$lastThree';
+    }
+
+    final formattedAmount = decimalPart == '00'
+        ? formattedInteger
+        : '$formattedInteger.$decimalPart';
+
+    return '${isNegative ? '-' : ''}₹$formattedAmount';
+  }
+
+  String _k(num value) {
+    if (value == 0) return '0';
+
+    if (value % 1000 == 0) {
+      return '${(value / 1000).round()}k';
+    }
+
+    return '${(value / 1000).toStringAsFixed(1)}k';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Export helpers
+  // ---------------------------------------------------------------------------
+
+  String _getReportPeriod() {
+    final now = DateTime.now();
+
+    if (_period == 0) {
+      return '${_tabs[_period]} - ${_monthName(now.month)} ${now.year}';
+    }
+
+    if (_period == 1) {
+      final previousMonth = DateTime(now.year, now.month - 1, 1);
+
+      return '${_tabs[_period]} - ${_monthName(previousMonth.month)} ${previousMonth.year}';
+    }
+
+    return '${_tabs[_period]} - ${now.year}';
+  }
+
+  String _monthName(int month) {
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+
+    return months[month - 1];
+  }
+
+  String _formatDate(DateTime date) {
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+
+    return '$day/$month/${date.year}';
+  }
+
+  String _fileName(String extension) {
+    final period = _tabs[_period].toLowerCase().replaceAll(' ', '_');
+
+    return 'spendora_${period}_${DateTime.now().millisecondsSinceEpoch}.$extension';
+  }
+
+  void _showExportMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.deepPurple,
+        ),
+      );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Export bottom sheet
+  // ---------------------------------------------------------------------------
+
+  void _showExportOptions() {
+    if (_isLoading || _loadError != null) return;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final width = MediaQuery.of(sheetContext).size.width;
+
+        return Container(
+          padding: EdgeInsets.fromLTRB(
+            width * 0.06,
+            12,
+            width * 0.06,
+            MediaQuery.of(sheetContext).padding.bottom + 20,
+          ),
+          decoration: const BoxDecoration(
+            color: AppColors.cardBackground,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(28),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  height: 5,
+                  width: 42,
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBorder,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 22),
+
+              Row(
+                children: [
+                  Container(
+                    height: 46,
+                    width: 46,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [
+                          AppColors.darkPurple,
+                          AppColors.deepPurple,
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.ios_share_rounded,
+                      color: AppColors.white,
+                      size: 23,
+                    ),
+                  ),
+
+                  const SizedBox(width: 13),
+
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Export Analytics',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primaryText,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _getReportPeriod(),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.secondaryText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  IconButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: AppColors.secondaryText,
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 22),
+
+              const Text(
+                'Choose export format',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primaryText,
+                ),
+              ),
+
+              const SizedBox(height: 13),
+
+              // PDF option
+              _buildExportOption(
+                icon: Icons.picture_as_pdf_rounded,
+                title: 'Export as PDF',
+                subtitle: 'Analytics summary and expense details',
+                color: AppColors.deepPurple,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _exportPdf();
+                },
+              ),
+
+              const SizedBox(height: 12),
+
+              // CSV option
+              _buildExportOption(
+                icon: Icons.table_chart_rounded,
+                title: 'Export as CSV',
+                subtitle: 'Expense records for Excel and spreadsheets',
+                color: AppColors.incomeGreen,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _exportCsv();
+                },
+              ),
+
+              const SizedBox(height: 15),
+
+              Center(
+                child: Text(
+                  'Your report will contain data from the selected period.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.secondaryText.withOpacity(0.9),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildExportOption({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: AppColors.background,
+      borderRadius: BorderRadius.circular(17),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(17),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 15,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(
+              color: AppColors.cardBorder,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                height: 45,
+                width: 45,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  icon,
+                  color: color,
+                  size: 23,
+                ),
+              ),
+
+              const SizedBox(width: 13),
+
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primaryText,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.secondaryText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 15,
+                color: AppColors.secondaryText,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Export PDF
+  // ---------------------------------------------------------------------------
+
+  Future<void> _exportPdf() async {
+    try {
+      final expenses = _getSelectedPeriodExpenses();
+      final data = _calculatePeriodData();
+
+      final total = _total(expenses);
+
+      final pdf = pw.Document();
+
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(32),
+
+          header: (context) {
+            return pw.Container(
+              padding: const pw.EdgeInsets.only(bottom: 12),
+              decoration: const pw.BoxDecoration(
+                border: pw.Border(
+                  bottom: pw.BorderSide(
+                    color: PdfColors.deepPurple,
+                    width: 2,
+                  ),
+                ),
+              ),
+              child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text(
+                    'SPENDORA',
+                    style: pw.TextStyle(
+                      fontSize: 20,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.deepPurple,
+                    ),
+                  ),
+                  pw.Text(
+                    'EXPENSE REPORT',
+                    style: pw.TextStyle(
+                      fontSize: 10,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.grey700,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+
+          footer: (context) {
+            return pw.Container(
+              alignment: pw.Alignment.centerRight,
+              margin: const pw.EdgeInsets.only(top: 15),
+              child: pw.Text(
+                'Page ${context.pageNumber} of ${context.pagesCount}',
+                style: const pw.TextStyle(
+                  fontSize: 9,
+                  color: PdfColors.grey600,
+                ),
+              ),
+            );
+          },
+
+          build: (context) {
+            final List<List<String>> categoryRows = [];
+
+            for (int i = 0; i < _categoryNames.length; i++) {
+              final amount = data.categories[i];
+
+              if (amount <= 0) continue;
+
+              final percentage = total == 0
+                  ? 0
+                  : (amount / total) * 100;
+
+              categoryRows.add([
+                _categoryNames[i],
+                'INR ${_inr(amount).replaceAll('₹', '')}',
+                '${percentage.toStringAsFixed(1)}%',
+              ]);
+            }
+
+            return [
+              pw.SizedBox(height: 20),
+
+              pw.Text(
+                'Analytics Report',
+                style: pw.TextStyle(
+                  fontSize: 24,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColors.deepPurple,
+                ),
+              ),
+
+              pw.SizedBox(height: 6),
+
+              pw.Text(
+                _getReportPeriod(),
+                style: const pw.TextStyle(
+                  fontSize: 12,
+                  color: PdfColors.grey700,
+                ),
+              ),
+
+              pw.SizedBox(height: 6),
+
+              pw.Text(
+                'Generated on ${_formatDate(DateTime.now())}',
+                style: const pw.TextStyle(
+                  fontSize: 9,
+                  color: PdfColors.grey600,
+                ),
+              ),
+
+              pw.SizedBox(height: 22),
+
+              // Summary
+              pw.Text(
+                'Spending Summary',
+                style: pw.TextStyle(
+                  fontSize: 16,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+
+              pw.SizedBox(height: 12),
+
+              pw.Container(
+                padding: const pw.EdgeInsets.all(15),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.deepPurple50,
+                  borderRadius: pw.BorderRadius.circular(10),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    _pdfSummaryRow(
+                      'Total Expenses',
+                      'INR ${_inr(total).replaceAll('₹', '')}',
+                    ),
+                    pw.SizedBox(height: 10),
+                    _pdfSummaryRow(
+                      'Average Daily Spend',
+                      'INR ${_inr(data.avgDaily).replaceAll('₹', '')}',
+                    ),
+                    pw.SizedBox(height: 10),
+                    _pdfSummaryRow(
+                      'Spending Change',
+                      '${data.change >= 0 ? '+' : ''}${data.change.toStringAsFixed(1)}%',
+                    ),
+                    pw.SizedBox(height: 10),
+                    _pdfSummaryRow(
+                      'Total Transactions',
+                      '${expenses.length}',
+                    ),
+                  ],
+                ),
+              ),
+
+              pw.SizedBox(height: 22),
+
+              // Category breakdown
+              pw.Text(
+                'Category Breakdown',
+                style: pw.TextStyle(
+                  fontSize: 16,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+
+              pw.SizedBox(height: 10),
+
+              if (categoryRows.isEmpty)
+                pw.Text(
+                  'No category expenses available.',
+                  style: const pw.TextStyle(fontSize: 10),
+                )
+              else
+                pw.TableHelper.fromTextArray(
+                  headers: [
+                    'Category',
+                    'Amount',
+                    'Percentage',
+                  ],
+                  data: categoryRows,
+                  headerDecoration: const pw.BoxDecoration(
+                    color: PdfColors.deepPurple,
+                  ),
+                  headerStyle: pw.TextStyle(
+                    color: PdfColors.white,
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 10,
+                  ),
+                  cellStyle: const pw.TextStyle(
+                    fontSize: 9,
+                  ),
+                  cellPadding: const pw.EdgeInsets.all(8),
+                  border: pw.TableBorder.all(
+                    color: PdfColors.grey300,
+                  ),
+                ),
+
+              pw.SizedBox(height: 22),
+
+              // Spending trend
+              pw.Text(
+                'Spending Trend',
+                style: pw.TextStyle(
+                  fontSize: 16,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+
+              pw.SizedBox(height: 10),
+
+              pw.TableHelper.fromTextArray(
+                headers: [
+                  'Period',
+                  'Amount',
+                ],
+                data: List.generate(
+                  data.labels.length,
+                      (index) => [
+                    data.labels[index],
+                    'INR ${_inr(data.values[index]).replaceAll('₹', '')}',
+                  ],
+                ),
+                headerDecoration: const pw.BoxDecoration(
+                  color: PdfColors.deepPurple,
+                ),
+                headerStyle: pw.TextStyle(
+                  color: PdfColors.white,
+                  fontWeight: pw.FontWeight.bold,
+                  fontSize: 10,
+                ),
+                cellStyle: const pw.TextStyle(
+                  fontSize: 9,
+                ),
+                cellPadding: const pw.EdgeInsets.all(8),
+                border: pw.TableBorder.all(
+                  color: PdfColors.grey300,
+                ),
+              ),
+
+              pw.SizedBox(height: 22),
+
+              // Expense details
+              pw.Text(
+                'Expense Details',
+                style: pw.TextStyle(
+                  fontSize: 16,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+
+              pw.SizedBox(height: 10),
+
+              if (expenses.isEmpty)
+                pw.Text(
+                  'No expenses recorded for this period.',
+                  style: const pw.TextStyle(fontSize: 10),
+                )
+              else
+                pw.TableHelper.fromTextArray(
+                  headers: [
+                    'Date',
+                    'Title',
+                    'Category',
+                    'Amount',
+                  ],
+                  data: expenses.map((expense) {
+                    return [
+                      _formatDate(expense.date),
+                      expense.title,
+                      expense.category,
+                      'INR ${_inr(expense.amount).replaceAll('₹', '')}',
+                    ];
+                  }).toList(),
+                  headerDecoration: const pw.BoxDecoration(
+                    color: PdfColors.deepPurple,
+                  ),
+                  headerStyle: pw.TextStyle(
+                    color: PdfColors.white,
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 9,
+                  ),
+                  cellStyle: const pw.TextStyle(
+                    fontSize: 8,
+                  ),
+                  cellPadding: const pw.EdgeInsets.all(6),
+                  border: pw.TableBorder.all(
+                    color: PdfColors.grey300,
+                  ),
+                  columnWidths: {
+                    0: const pw.FlexColumnWidth(1.3),
+                    1: const pw.FlexColumnWidth(2),
+                    2: const pw.FlexColumnWidth(1.3),
+                    3: const pw.FlexColumnWidth(1.5),
+                  },
+                ),
+
+              pw.SizedBox(height: 20),
+
+              pw.Center(
+                child: pw.Text(
+                  'Generated by Spendora',
+                  style: const pw.TextStyle(
+                    fontSize: 9,
+                    color: PdfColors.grey600,
+                  ),
+                ),
+              ),
+            ];
+          },
+        ),
+      );
+
+      final bytes = await pdf.save();
+
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: _fileName('pdf'),
+      );
+    } catch (e, stackTrace) {
+      _showExportMessage('PDF Error: $e');
+
+      debugPrint('PDF Export Error: $e');
+      debugPrint('PDF Export StackTrace: $stackTrace');
+    }
+  }
+
+  pw.Widget _pdfSummaryRow(String title, String value) {
+    return pw.Row(
+      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+      children: [
+        pw.Text(
+          title,
+          style: const pw.TextStyle(
+            fontSize: 10,
+            color: PdfColors.grey800,
+          ),
+        ),
+        pw.Text(
+          value,
+          style: pw.TextStyle(
+            fontSize: 10,
+            fontWeight: pw.FontWeight.bold,
+            color: PdfColors.deepPurple,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Export CSV
+  // ---------------------------------------------------------------------------
+
+  Future<void> _exportCsv() async {
+    try {
+      final expenses = _getSelectedPeriodExpenses();
+      final data = _calculatePeriodData();
+
+      final total = _total(expenses);
+
+      final List<List<dynamic>> rows = [
+        ['Spendora Analytics Report'],
+        ['Period', _getReportPeriod()],
+        ['Generated On', _formatDate(DateTime.now())],
+        [],
+        ['ANALYTICS SUMMARY'],
+        ['Total Expenses', total],
+        ['Average Daily Spend', data.avgDaily],
+        ['Spending Change (%)', data.change],
+        ['Total Transactions', expenses.length],
+        [],
+        ['CATEGORY BREAKDOWN'],
+        ['Category', 'Amount', 'Percentage'],
+      ];
+
+      for (int i = 0; i < _categoryNames.length; i++) {
+        final amount = data.categories[i];
+
+        if (amount <= 0) continue;
+
+        final percentage =
+        total == 0 ? 0.0 : (amount / total) * 100;
+
+        rows.add([
+          _categoryNames[i],
+          amount,
+          '${percentage.toStringAsFixed(1)}%',
+        ]);
+      }
+
+      rows.addAll([
+        [],
+        ['SPENDING TREND'],
+        ['Period', 'Amount'],
+      ]);
+
+      for (int i = 0; i < data.labels.length; i++) {
+        rows.add([
+          data.labels[i],
+          data.values[i],
+        ]);
+      }
+
+      rows.addAll([
+        [],
+        ['EXPENSE DETAILS'],
+        [
+          'ID',
+          'Date',
+          'Title',
+          'Category',
+          'Amount',
+          'Notes',
+        ],
+      ]);
+
+      for (final expense in expenses) {
+        rows.add([
+          expense.id,
+          _formatDate(expense.date),
+          expense.title,
+          expense.category,
+          expense.amount,
+          expense.notes,
+        ]);
+      }
+
+      final csvData = const ListToCsvConverter().convert(rows);
+
+      final csvBytes = Uint8List.fromList(
+        utf8.encode('\uFEFF$csvData'),
+      );
+
+      final file = XFile.fromData(
+        csvBytes,
+        name: _fileName('csv'),
+        mimeType: 'text/csv',
+      );
+
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [file],
+          text: 'Spendora ${_getReportPeriod()} Analytics Report',
+        ),
+      );
+    } catch (e) {
+      _showExportMessage('Unable to export CSV. Please try again.');
+      debugPrint('CSV Export Error: $e');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main UI
+  // ---------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
+    // Listen to Provider so AnalyticsScreen rebuilds whenever expenses change.
+    context.watch<ExpenseDataService>();
+
     final screenSize = MediaQuery.of(context).size;
     final width = screenSize.width;
-    final data = _data[_period];
+
+    final data = _calculatePeriodData();
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -114,49 +1253,116 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           child: Column(
             children: [
               _buildHeader(context, width, screenSize.height),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: width * 0.05),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(height: screenSize.height * 0.025),
 
-                    // Spending trend
-                    _fadeSlide(
-                      index: 0,
-                      child: _sectionTitle('Spending Trend', width),
+              if (_isLoading)
+                SizedBox(
+                  height: screenSize.height * 0.45,
+                  child: const Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.deepPurple,
                     ),
-                    SizedBox(height: screenSize.height * 0.012),
-                    _fadeSlide(
-                      index: 1,
-                      child: _buildBarChartCard(width, data),
+                  ),
+                )
+              else if (_loadError != null)
+                SizedBox(
+                  height: screenSize.height * 0.45,
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: width * 0.08,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.cloud_off_rounded,
+                            size: 45,
+                            color: AppColors.secondaryText,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _loadError!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: width * 0.038,
+                              color: AppColors.secondaryText,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton(
+                            onPressed: () {
+                              setState(() {
+                                _isLoading = true;
+                                _loadError = null;
+                              });
+
+                              _loadExpenses();
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.deepPurple,
+                              foregroundColor: AppColors.white,
+                            ),
+                            child: const Text('Try Again'),
+                          ),
+                        ],
+                      ),
                     ),
+                  ),
+                )
+              else
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: width * 0.05,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(height: screenSize.height * 0.025),
 
-                    SizedBox(height: screenSize.height * 0.025),
+                      // Spending trend
+                      _fadeSlide(
+                        index: 0,
+                        child: _sectionTitle('Spending Trend', width),
+                      ),
+                      SizedBox(height: screenSize.height * 0.012),
+                      _fadeSlide(
+                        index: 1,
+                        child: _buildBarChartCard(width, data),
+                      ),
 
-                    // Category breakdown
-                    _fadeSlide(
-                      index: 2,
-                      child: _sectionTitle('Category Breakdown', width),
-                    ),
-                    SizedBox(height: screenSize.height * 0.012),
-                    _fadeSlide(
-                      index: 3,
-                      child: _buildCategoryCard(width, screenSize.height, data),
-                    ),
+                      SizedBox(height: screenSize.height * 0.025),
 
-                    SizedBox(height: screenSize.height * 0.02),
+                      // Category breakdown
+                      _fadeSlide(
+                        index: 2,
+                        child: _sectionTitle('Category Breakdown', width),
+                      ),
+                      SizedBox(height: screenSize.height * 0.012),
+                      _fadeSlide(
+                        index: 3,
+                        child: _buildCategoryCard(
+                          width,
+                          screenSize.height,
+                          data,
+                        ),
+                      ),
 
-                    // Average daily spend
-                    _fadeSlide(
-                      index: 4,
-                      child: _buildAverageCard(width, screenSize.height, data),
-                    ),
+                      SizedBox(height: screenSize.height * 0.02),
 
-                    SizedBox(height: screenSize.height * 0.025),
-                  ],
+                      // Average daily spend
+                      _fadeSlide(
+                        index: 4,
+                        child: _buildAverageCard(
+                          width,
+                          screenSize.height,
+                          data,
+                        ),
+                      ),
+
+                      SizedBox(height: screenSize.height * 0.025),
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -177,6 +1383,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   // ---------------------------------------------------------------------------
   // Header + period tabs
   // ---------------------------------------------------------------------------
+
   Widget _buildHeader(BuildContext context, double width, double height) {
     return Container(
       width: double.infinity,
@@ -268,13 +1475,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Export is coming soon.'),
-                            ),
-                          );
-                        },
+                        onPressed: _showExportOptions,
                         icon: const Icon(
                           Icons.ios_share_rounded,
                           color: AppColors.white,
@@ -303,13 +1504,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     child: Row(
                       children: List.generate(_tabs.length, (i) {
                         final bool active = i == _period;
+
                         return Expanded(
                           child: GestureDetector(
                             onTap: () => setState(() => _period = i),
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 250),
                               curve: Curves.easeOut,
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 10,
+                              ),
                               decoration: BoxDecoration(
                                 gradient: active
                                     ? const LinearGradient(
@@ -339,7 +1543,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: (width * 0.033).clamp(11.0, 14.0),
+                                    fontSize:
+                                    (width * 0.033).clamp(11.0, 14.0),
                                     fontWeight: active
                                         ? FontWeight.bold
                                         : FontWeight.w500,
@@ -367,10 +1572,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   // ---------------------------------------------------------------------------
   // Bar chart
   // ---------------------------------------------------------------------------
+
   Widget _buildBarChartCard(double width, _PeriodData data) {
     const double chartH = 150;
-    final int maxValue = data.values.reduce(math.max);
-    final List<int> ticks = List.generate(4, (i) => (data.maxY ~/ 3) * i);
+
+    final double maxValue =
+    data.values.isEmpty ? 0 : data.values.reduce(math.max);
+
+    final List<double> ticks = List.generate(
+      4,
+          (i) => (data.maxY / 3) * i,
+    );
 
     return Container(
       width: double.infinity,
@@ -402,6 +1614,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             child: Stack(
               children: ticks.map((t) {
                 final double y = chartH - (t / data.maxY) * chartH;
+
                 return Positioned(
                   top: y - 7,
                   right: 6,
@@ -427,7 +1640,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     children: [
                       // Grid lines
                       ...ticks.map((t) {
-                        final double y = chartH - (t / data.maxY) * chartH;
+                        final double y =
+                            chartH - (t / data.maxY) * chartH;
+
                         return Positioned(
                           top: y,
                           left: 0,
@@ -442,9 +1657,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       // Bars
                       Row(
                         children: List.generate(data.values.length, (i) {
-                          final int v = data.values[i];
-                          final bool isMax = v == maxValue;
-                          final double targetH = (v / data.maxY) * chartH;
+                          final double v = data.values[i];
+                          final bool isMax =
+                              v == maxValue && maxValue > 0;
+
+                          final double targetH =
+                              (v / data.maxY) * chartH;
 
                           return Expanded(
                             child: Align(
@@ -453,9 +1671,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                 widthFactor: 0.5,
                                 child: TweenAnimationBuilder<double>(
                                   key: ValueKey('bar_${_period}_$i'),
-                                  tween: Tween<double>(begin: 0, end: 1),
-                                  duration:
-                                  Duration(milliseconds: 600 + (i * 120)),
+                                  tween: Tween<double>(
+                                    begin: 0,
+                                    end: 1,
+                                  ),
+                                  duration: Duration(
+                                    milliseconds: 600 + (i * 120),
+                                  ),
                                   curve: Curves.easeOutCubic,
                                   builder: (context, value, _) {
                                     final double barH = targetH * value;
@@ -477,13 +1699,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                                   AppColors.darkPurple,
                                                 ]
                                                     : [
-                                                  AppColors.deepPurple.withOpacity(0.55),
-                                                  AppColors.deepPurple.withOpacity(0.30),
+                                                  AppColors.deepPurple
+                                                      .withOpacity(0.55),
+                                                  AppColors.deepPurple
+                                                      .withOpacity(0.30),
                                                 ],
                                                 begin: Alignment.topCenter,
                                                 end: Alignment.bottomCenter,
                                               ),
-                                              borderRadius: const BorderRadius.only(
+                                              borderRadius:
+                                              const BorderRadius.only(
                                                 topLeft: Radius.circular(8),
                                                 topRight: Radius.circular(8),
                                               ),
@@ -497,15 +1722,18 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                               left: -8,
                                               right: -8,
                                               child: Opacity(
-                                                opacity: value.clamp(0.0, 1.0),
+                                                opacity:
+                                                value.clamp(0.0, 1.0),
                                                 child: FittedBox(
                                                   fit: BoxFit.scaleDown,
                                                   child: Text(
                                                     _inr(v),
                                                     style: TextStyle(
                                                       fontSize: width * 0.026,
-                                                      fontWeight: FontWeight.bold,
-                                                      color: AppColors.deepPurple,
+                                                      fontWeight:
+                                                      FontWeight.bold,
+                                                      color:
+                                                      AppColors.deepPurple,
                                                     ),
                                                   ),
                                                 ),
@@ -526,12 +1754,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 ),
                 const SizedBox(height: 10),
                 Row(
-                  children: data.labels
-                      .map(
-                        (l) => Expanded(
+                  children: data.labels.map((label) {
+                    return Expanded(
                       child: Center(
                         child: Text(
-                          l,
+                          label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -540,9 +1767,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                           ),
                         ),
                       ),
-                    ),
-                  )
-                      .toList(),
+                    );
+                  }).toList(),
                 ),
               ],
             ),
@@ -555,8 +1781,22 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   // ---------------------------------------------------------------------------
   // Category donut + legend
   // ---------------------------------------------------------------------------
-  Widget _buildCategoryCard(double width, double height, _PeriodData data) {
-    final int total = data.categories.fold<int>(0, (a, b) => a + b);
+
+  Widget _buildCategoryCard(
+      double width,
+      double height,
+      _PeriodData data,
+      ) {
+    final double total = data.categories.fold<double>(
+      0,
+          (a, b) => a + b,
+    );
+
+    // Only show categories that have actual spending.
+    final visibleCategoryIndexes = List.generate(
+      _categoryNames.length,
+          (index) => index,
+    ).where((index) => data.categories[index] > 0).toList();
 
     return Container(
       width: double.infinity,
@@ -625,17 +1865,29 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           ),
           SizedBox(width: width * 0.035),
           Expanded(
-            child: Column(
-              children: List.generate(_categoryNames.length, (i) {
+            child: visibleCategoryIndexes.isEmpty
+                ? Center(
+              child: Text(
+                'No expenses added yet',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: width * 0.032,
+                  color: AppColors.secondaryText,
+                ),
+              ),
+            )
+                : Column(
+              children: visibleCategoryIndexes.map((i) {
                 final int percent =
-                total == 0 ? 0 : ((data.categories[i] / total) * 100).round();
+                ((data.categories[i] / total) * 100).round();
+
                 return _legendItem(
                   _categoryColors[i],
                   _categoryNames[i],
                   '$percent%',
                   context,
                 );
-              }),
+              }).toList(),
             ),
           ),
         ],
@@ -705,10 +1957,26 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   // ---------------------------------------------------------------------------
   // Average daily spend
   // ---------------------------------------------------------------------------
-  Widget _buildAverageCard(double width, double height, _PeriodData data) {
+
+  Widget _buildAverageCard(
+      double width,
+      double height,
+      _PeriodData data,
+      ) {
     final bool increased = data.change > 0;
-    final Color trendColor =
-    increased ? AppColors.expenseRed : AppColors.incomeGreen;
+    final bool decreased = data.change < 0;
+
+    final Color trendColor = increased
+        ? AppColors.expenseRed
+        : decreased
+        ? AppColors.incomeGreen
+        : AppColors.secondaryText;
+
+    final IconData trendIcon = increased
+        ? Icons.trending_up_rounded
+        : decreased
+        ? Icons.trending_down_rounded
+        : Icons.trending_flat_rounded;
 
     return Container(
       width: double.infinity,
@@ -792,7 +2060,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             ),
           ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 5,
+            ),
             decoration: BoxDecoration(
               color: trendColor.withOpacity(0.12),
               borderRadius: BorderRadius.circular(20),
@@ -801,15 +2072,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  increased
-                      ? Icons.trending_up_rounded
-                      : Icons.trending_down_rounded,
+                  trendIcon,
                   color: trendColor,
                   size: 18,
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  '${data.change.abs()}%',
+                  '${data.change.abs().round()}%',
                   style: TextStyle(
                     color: trendColor,
                     fontSize: width * 0.032,
@@ -827,6 +2096,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   // ---------------------------------------------------------------------------
   // Shared helpers
   // ---------------------------------------------------------------------------
+
   Widget _sectionTitle(String title, double width) {
     return Row(
       children: [
@@ -858,8 +2128,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     );
   }
 
-  // Fade + slide-up entrance animation
-  Widget _fadeSlide({required Widget child, int index = 0}) {
+  // Fade + slide-up entrance animation.
+  Widget _fadeSlide({
+    required Widget child,
+    int index = 0,
+  }) {
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: Duration(milliseconds: 450 + (index * 130)),
@@ -878,9 +2151,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 }
 
+// -----------------------------------------------------------------------------
 // Donut chart for category breakdown
+// -----------------------------------------------------------------------------
+
 class CategoryDonutPainter extends CustomPainter {
-  final List<int> values;
+  final List<double> values;
   final List<Color> colors;
   final double progress;
 
@@ -909,12 +2185,15 @@ class CategoryDonutPainter extends CustomPainter {
     paint.color = AppColors.lightPurple.withOpacity(0.5);
     canvas.drawArc(rect, 0, fullCircle, false, paint);
 
-    final total = values.fold<int>(0, (a, b) => a + b);
+    final total = values.fold<double>(0, (a, b) => a + b);
+
     if (total == 0) return;
 
     double startAngle = -math.pi / 2;
 
     for (int i = 0; i < values.length; i++) {
+      if (values[i] <= 0) continue;
+
       final fullSweep = (values[i] / total) * fullCircle;
       final sweepAngle = math.max(0.0, fullSweep - gap) * progress;
 

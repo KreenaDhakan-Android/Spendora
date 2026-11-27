@@ -1,6 +1,12 @@
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:spendora/models/expense_model.dart';
+import 'package:spendora/screens/add_expense_screen/add_expense_screen.dart';
+import 'package:spendora/services/expense_data_service.dart';
+
 import '../../utils/app_colors.dart';
 
 class ExpenseDetailsScreen extends StatelessWidget {
@@ -74,12 +80,17 @@ class ExpenseDetailsScreen extends StatelessWidget {
     return '${d.day} ${_months[d.month - 1]}, ${d.year}';
   }
 
-  void _comingSoon(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Edit expense is coming soon.'),
+  Future<void> _editExpense(BuildContext context) async {
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AddExpenseScreen(expense: expense),
       ),
     );
+
+    if (result != null && context.mounted) {
+      Navigator.pop(context, 'updated');
+    }
   }
 
   void _confirmDelete(BuildContext context) {
@@ -117,9 +128,36 @@ class ExpenseDetailsScreen extends StatelessWidget {
               ),
             ),
             TextButton(
-              onPressed: () {
+              onPressed: () async {
                 Navigator.pop(dialogContext);
-                Navigator.pop(context, 'deleted');
+
+                try {
+                  final expenseService =
+                  context.read<ExpenseDataService>();
+
+                  final index = expenseService.expenses.indexWhere(
+                        (e) => e.id == expense.id,
+                  );
+
+                  if (index == -1) {
+                    throw Exception('Expense not found.');
+                  }
+
+                  await expenseService.removeAt(index);
+
+                  if (!context.mounted) return;
+
+                  Navigator.pop(context, 'deleted');
+                } catch (e) {
+                  if (!context.mounted) return;
+
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Unable to delete expense. Please try again.'),
+                      backgroundColor: AppColors.expenseRed,
+                    ),
+                  );
+                }
               },
               child: const Text(
                 'Delete',
@@ -132,6 +170,84 @@ class ExpenseDetailsScreen extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  // Receipt Image Section
+  Widget _receiptImageSection(double width, double height) {
+    final receiptPath = expense.receiptImage;
+
+    if (receiptPath == null || receiptPath.trim().isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final file = File(receiptPath);
+
+    if (!file.existsSync()) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(width * 0.045),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppColors.cardBorder,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.shadow,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                height: 36,
+                width: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.lightPurple,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(
+                  Icons.receipt_long_rounded,
+                  size: 19,
+                  color: AppColors.deepPurple,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                'Receipt Image',
+                style: TextStyle(
+                  fontSize: width * 0.038,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.primaryText,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: height * 0.015),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Image.file(
+              file,
+              width: double.infinity,
+              height: height * 0.28,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) {
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -203,7 +319,7 @@ class ExpenseDetailsScreen extends StatelessWidget {
                         ),
                         _topButton(
                           Icons.edit_rounded,
-                              () => _comingSoon(context),
+                              () => _editExpense(context),
                         ),
                       ],
                     ),
@@ -440,11 +556,19 @@ class ExpenseDetailsScreen extends StatelessWidget {
                     ),
                   ),
 
+                  SizedBox(height: height * 0.025),
+
+                  // Receipt Image Section
+                  _fadeSlide(
+                    index: 3,
+                    child: _receiptImageSection(width, height),
+                  ),
+
                   SizedBox(height: height * 0.03),
 
                   // Edit and Delete Buttons
                   _fadeSlide(
-                    index: 3,
+                    index: 4,
                     child: Row(
                       children: [
                         Expanded(
@@ -452,7 +576,7 @@ class ExpenseDetailsScreen extends StatelessWidget {
                             icon: Icons.edit_rounded,
                             label: 'Edit Expense',
                             color: AppColors.deepPurple,
-                            onTap: () => _comingSoon(context),
+                            onTap: () => _editExpense(context),
                           ),
                         ),
                         SizedBox(width: width * 0.035),
@@ -498,8 +622,8 @@ class ExpenseDetailsScreen extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(
-            Icons.calendar_month_rounded,
+          Icon(
+            icon,
             size: 16,
             color: AppColors.deepPurple,
           ),

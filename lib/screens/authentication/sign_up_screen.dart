@@ -1,7 +1,10 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
 import 'auth_widgets.dart';
 import '../dashboard_screen/dashboard_screen.dart';
+import '../../services/google_auth_service.dart';
 
 class SignUpScreen extends StatefulWidget {
   final VoidCallback onSwitchToLogin;
@@ -37,25 +40,122 @@ class _SignUpScreenState extends State<SignUpScreen> {
   Future<void> _signUp() async {
     FocusScope.of(context).unfocus();
 
+    final String userName = nameController.text.trim();
+    final String email = emailController.text.trim();
+    final String password = passwordController.text.trim();
+    final String confirmPassword = confirmController.text.trim();
+
+    if (userName.isEmpty ||
+        email.isEmpty ||
+        password.isEmpty ||
+        confirmPassword.isEmpty) {
+      _showMessage('Please fill in all fields.');
+      return;
+    }
+
+    if (password.length < 6) {
+      _showMessage('Password must contain at least 6 characters.');
+      return;
+    }
+
+    if (password != confirmPassword) {
+      _showMessage('Passwords do not match.');
+      return;
+    }
+
     setState(() => isLoading = true);
 
-    // Temporary signup process
-    await Future.delayed(const Duration(seconds: 1));
+    try {
+      final UserCredential userCredential =
+      await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
 
-    if (!mounted) return;
+      await userCredential.user?.updateDisplayName(userName);
 
-    final String userName = nameController.text.trim();
+      if (!mounted) return;
 
-    setState(() => isLoading = false);
-
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => DashboardScreen(
-          userName: userName,
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DashboardScreen(
+            userName: userName,
+          ),
         ),
-      ),
-    );
+      );
+    } on FirebaseAuthException catch (e) {
+      String message;
+
+      switch (e.code) {
+        case 'email-already-in-use':
+          message = 'An account already exists with this email.';
+          break;
+        case 'invalid-email':
+          message = 'Please enter a valid email address.';
+          break;
+        case 'weak-password':
+          message = 'Please choose a stronger password.';
+          break;
+        case 'network-request-failed':
+          message = 'Please check your internet connection.';
+          break;
+        default:
+          message = e.message ?? 'Something went wrong. Please try again.';
+      }
+
+      _showMessage(message);
+    } catch (e) {
+      _showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
+    }
+  }
+
+  Future<void> _signInWithGoogle() async {
+    setState(() => isLoading = true);
+
+    try {
+      final userCredential =
+      await GoogleAuthService.signInWithGoogle();
+
+      if (!mounted) return;
+
+      final user = userCredential.user;
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DashboardScreen(
+            userName: user?.displayName ?? 'User',
+          ),
+        ),
+      );
+    } on FirebaseAuthException catch (e) {
+      _showMessage(e.message ?? 'Google sign-in failed.');
+    } catch (e,stackTrace) {
+      debugPrint('GOOGLE SIGN-IN ERROR: $e');
+      debugPrint('STACK TRACE: $stackTrace');
+
+      _showMessage('Google Sign-In Error: $e');
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   @override
@@ -128,7 +228,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
           const SizedBox(height: 12),
 
           AuthGoogleButton(
-            onTap: () {},
+            onTap: _signInWithGoogle,
           ),
 
           const SizedBox(height: 12),

@@ -1,9 +1,11 @@
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../../utils/app_colors.dart';
 import '../../widgets/bottom_nav.dart';
 import 'package:spendora/models/expense_model.dart';
 import 'package:spendora/screens/expense_details_screen/expense_details_screen.dart';
+import 'package:spendora/screens/add_expense_screen/add_expense_screen.dart';
 import 'package:spendora/services/expense_data_service.dart';
 
 class AllExpensesScreen extends StatefulWidget {
@@ -52,21 +54,28 @@ class _AllExpensesScreenState extends State<AllExpensesScreen> {
   String _query = '';
   final TextEditingController _searchController = TextEditingController();
 
-  List<Expense> get _expenses => ExpenseDataService.instance.expenses;
+  List<Expense> get _expenses {
+    return context.read<ExpenseDataService>().expenses;
+  }
 
   @override
   void initState() {
     super.initState();
-    ExpenseDataService.instance.addListener(_onExpensesChanged);
+
+    _loadExpenses();
   }
 
-  void _onExpensesChanged() {
-    if (mounted) setState(() {});
+  // Load expenses from Firestore.
+  Future<void> _loadExpenses() async {
+    try {
+      await context.read<ExpenseDataService>().loadExpenses();
+    } catch (e) {
+      debugPrint('Error loading expenses: $e');
+    }
   }
 
   @override
   void dispose() {
-    ExpenseDataService.instance.removeListener(_onExpensesChanged);
     _searchController.dispose();
     super.dispose();
   }
@@ -227,75 +236,205 @@ class _AllExpensesScreenState extends State<AllExpensesScreen> {
     );
   }
 
+  // Attractive delete confirmation dialog.
   void _confirmDelete(Expense expense) {
     showDialog(
       context: context,
+      barrierDismissible: true,
       builder: (dialogContext) {
-        return AlertDialog(
+        final width = MediaQuery.of(dialogContext).size.width;
+
+        return Dialog(
           backgroundColor: AppColors.white,
+          elevation: 8,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 28),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(26),
           ),
-          title: const Text(
-            'Delete Expense',
-            style: TextStyle(
-              color: AppColors.primaryText,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          content: Text(
-            'Are you sure you want to delete "${expense.title}"?',
-            style: const TextStyle(
-              color: AppColors.secondaryText,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(
-                  color: AppColors.secondaryText,
+          child: Padding(
+            padding: EdgeInsets.all(width * 0.055),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Delete icon
+                Container(
+                  height: 72,
+                  width: 72,
+                  decoration: BoxDecoration(
+                    color: AppColors.expenseRed.withOpacity(0.10),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: AppColors.expenseRed,
+                    size: 36,
+                  ),
                 ),
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                _deleteExpense(expense);
-              },
-              child: const Text(
-                'Delete',
-                style: TextStyle(
-                  color: AppColors.expenseRed,
-                  fontWeight: FontWeight.bold,
+
+                const SizedBox(height: 20),
+
+                // Title
+                const Text(
+                  'Delete Expense?',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primaryText,
+                  ),
                 ),
-              ),
+
+                const SizedBox(height: 10),
+
+                // Description
+                Text.rich(
+                  TextSpan(
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: AppColors.secondaryText,
+                    ),
+                    children: [
+                      const TextSpan(
+                        text: 'Are you sure you want to delete ',
+                      ),
+                      TextSpan(
+                        text: '"${expense.title}"',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryText,
+                        ),
+                      ),
+                      const TextSpan(
+                        text: '? This action cannot be undone.',
+                      ),
+                    ],
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+
+                const SizedBox(height: 26),
+
+                // Action buttons
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: OutlinedButton(
+                          onPressed: () {
+                            Navigator.pop(dialogContext);
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primaryText,
+                            side: BorderSide(
+                              color: AppColors.cardBorder,
+                              width: 1.2,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: const Text(
+                            'Cancel',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(width: 12),
+
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: ElevatedButton(
+                          onPressed: () {
+                            Navigator.pop(dialogContext);
+                            _deleteExpense(expense);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.expenseRed,
+                            foregroundColor: AppColors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: const Text(
+                            'Delete',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
+          ),
         );
       },
     );
   }
 
-  void _deleteExpense(Expense expense) {
+  // Delete expense and wait for Firestore confirmation.
+  Future<void> _deleteExpense(Expense expense) async {
     final int index = _expenses.indexWhere((e) => e.id == expense.id);
     if (index == -1) return;
 
-    ExpenseDataService.instance.removeAt(index);
+    try {
+      await context.read<ExpenseDataService>().removeAt(index);
 
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('"${expense.title}" deleted.'),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () {
-            ExpenseDataService.instance.insertAt(index, expense);
-          },
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('"${expense.title}" deleted.'),
+          duration: const Duration(seconds: 4),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              try {
+                await context
+                    .read<ExpenseDataService>()
+                    .insertAt(index, expense);
+              } catch (e) {
+                debugPrint('Error undoing expense deletion: $e');
+
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Could not restore expense. Please try again.',
+                      ),
+                    ),
+                  );
+                }
+              }
+            },
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      debugPrint('Error deleting expense: $e');
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not delete expense. Please try again.'),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _openDetails(Expense expense) async {
@@ -307,8 +446,18 @@ class _AllExpensesScreenState extends State<AllExpensesScreen> {
     );
 
     if (result == 'deleted' && mounted) {
-      _deleteExpense(expense);
+      await _deleteExpense(expense);
     }
+  }
+
+  // Open AddExpenseScreen with existing expense data for editing.
+  Future<void> _editExpense(Expense expense) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AddExpenseScreen(expense: expense),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -316,6 +465,8 @@ class _AllExpensesScreenState extends State<AllExpensesScreen> {
   // ---------------------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
+    context.watch<ExpenseDataService>();
+
     final screenSize = MediaQuery.of(context).size;
     final width = screenSize.width;
     final visible = _visibleExpenses;
@@ -447,8 +598,7 @@ class _AllExpensesScreenState extends State<AllExpensesScreen> {
                           decoration: InputDecoration(
                             hintText: 'Search expenses...',
                             hintStyle: TextStyle(
-                              color:
-                              AppColors.whiteText.withOpacity(0.6),
+                              color: AppColors.whiteText.withOpacity(0.6),
                             ),
                             filled: true,
                             fillColor:
@@ -468,7 +618,8 @@ class _AllExpensesScreenState extends State<AllExpensesScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: (width * 0.052).clamp(18.0, 23.0),
+                            fontSize:
+                            (width * 0.052).clamp(18.0, 23.0),
                             fontWeight: FontWeight.bold,
                             color: AppColors.whiteText,
                           ),
@@ -686,13 +837,7 @@ class _AllExpensesScreenState extends State<AllExpensesScreen> {
           _actionButton(
             icon: Icons.edit_rounded,
             color: AppColors.deepPurple,
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Edit expense is coming soon.'),
-                ),
-              );
-            },
+            onTap: () => _editExpense(e),
           ),
           const SizedBox(width: 8),
           _actionButton(

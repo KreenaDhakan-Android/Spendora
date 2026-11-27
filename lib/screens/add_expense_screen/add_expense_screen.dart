@@ -4,6 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:provider/provider.dart';
+
 import 'package:spendora/utils/app_colors.dart';
 import 'package:spendora/models/expense_model.dart';
 import 'package:spendora/services/expense_data_service.dart';
@@ -12,23 +16,72 @@ class ExpenseCategory {
   final String name;
   final IconData icon;
   final Color color;
+  final String? iconKey;
+  final String? colorKey;
 
-  const ExpenseCategory(this.name, this.icon, this.color);
+  const ExpenseCategory(
+      this.name,
+      this.icon,
+      this.color, {
+        this.iconKey,
+        this.colorKey,
+      });
 }
 
 const List<ExpenseCategory> kExpenseCategories = [
   ExpenseCategory('Food', Icons.restaurant_rounded, AppColors.foodColor),
   ExpenseCategory(
-      'Shopping', Icons.shopping_bag_rounded, AppColors.shoppingColor),
+    'Shopping',
+    Icons.shopping_bag_rounded,
+    AppColors.shoppingColor,
+  ),
   ExpenseCategory('Travel', Icons.flight_rounded, AppColors.travelColor),
   ExpenseCategory('Bills', Icons.receipt_long_rounded, AppColors.billsColor),
   ExpenseCategory(
-      'Entertainment', Icons.movie_rounded, AppColors.entertainmentColor),
+    'Entertainment',
+    Icons.movie_rounded,
+    AppColors.entertainmentColor,
+  ),
   ExpenseCategory('Other', Icons.category_rounded, AppColors.otherColor),
 ];
 
+const Map<String, IconData> _categoryIcons = {
+  'restaurant': Icons.restaurant_rounded,
+  'shopping': Icons.shopping_bag_rounded,
+  'flight': Icons.flight_rounded,
+  'receipt': Icons.receipt_long_rounded,
+  'movie': Icons.movie_rounded,
+  'category': Icons.category_rounded,
+  'home': Icons.home_rounded,
+  'health': Icons.medical_services_rounded,
+  'education': Icons.school_rounded,
+  'pets': Icons.pets_rounded,
+  'fitness': Icons.fitness_center_rounded,
+  'gift': Icons.card_giftcard_rounded,
+  'car': Icons.directions_car_rounded,
+  'phone': Icons.phone_android_rounded,
+  'coffee': Icons.local_cafe_rounded,
+  'work': Icons.work_rounded,
+};
+
+const Map<String, Color> _categoryColors = {
+  'food': AppColors.foodColor,
+  'shopping': AppColors.shoppingColor,
+  'travel': AppColors.travelColor,
+  'bills': AppColors.billsColor,
+  'entertainment': AppColors.entertainmentColor,
+  'other': AppColors.otherColor,
+  'purple': AppColors.primaryPurple,
+  'deepPurple': AppColors.deepPurple,
+  'red': AppColors.expenseRed,
+  'green': AppColors.incomeGreen,
+  'blue': AppColors.buttonPrimary,
+};
+
 class AddExpenseScreen extends StatefulWidget {
-  const AddExpenseScreen({super.key});
+  final Expense? expense;
+
+  const AddExpenseScreen({super.key, this.expense});
 
   @override
   State<AddExpenseScreen> createState() => _AddExpenseScreenState();
@@ -44,10 +97,70 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
   final ImagePicker _imagePicker = ImagePicker();
 
+  List<ExpenseCategory> _categories = List.from(kExpenseCategories);
   ExpenseCategory? _selectedCategory;
-  DateTime _selectedDate = DateTime.now();
 
+  DateTime _selectedDate = DateTime.now();
   File? _receiptImage;
+  bool _isLoadingCategories = true;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _initializeEditData();
+    _loadCustomCategories();
+  }
+
+  // Prefill the form when an existing expense is being edited.
+  void _initializeEditData() {
+    final expense = widget.expense;
+
+    if (expense == null) return;
+
+    _amountController.text = expense.amount.toString();
+    _titleController.text = expense.title;
+    _noteController.text = expense.notes;
+    _selectedDate = expense.date;
+
+    final receiptPath = expense.receiptImage;
+
+    if (receiptPath != null && receiptPath.isNotEmpty) {
+      final receiptFile = File(receiptPath);
+
+      if (receiptFile.existsSync()) {
+        _receiptImage = receiptFile;
+      }
+    }
+  }
+
+  // Match the saved category after built-in and custom categories load.
+  void _selectExistingCategory() {
+    final expense = widget.expense;
+
+    if (expense == null) return;
+
+    final categoryName = expense.category.toLowerCase() == 'others'
+        ? 'other'
+        : expense.category.toLowerCase();
+
+    for (final category in _categories) {
+      if (category.name.toLowerCase() == categoryName) {
+        _selectedCategory = category;
+        return;
+      }
+    }
+
+    final fallbackCategory = ExpenseCategory(
+      expense.category,
+      expense.icon,
+      AppColors.otherColor,
+    );
+
+    _categories.add(fallbackCategory);
+    _selectedCategory = fallbackCategory;
+  }
 
   @override
   void dispose() {
@@ -57,10 +170,424 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     super.dispose();
   }
 
+  CollectionReference<Map<String, dynamic>>? get _categoryCollection {
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) return null;
+
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('expense_categories');
+  }
+
+  Future<void> _loadCustomCategories() async {
+    try {
+      final collection = _categoryCollection;
+
+      if (collection == null) {
+        if (mounted) {
+          setState(() {
+            _selectExistingCategory();
+            _isLoadingCategories = false;
+          });
+        }
+        return;
+      }
+
+      final snapshot = await collection.get();
+
+      final customCategories = snapshot.docs.map((doc) {
+        final data = doc.data();
+
+        final iconKey = data['iconKey'] as String? ?? 'category';
+        final colorKey = data['colorKey'] as String? ?? 'purple';
+
+        return ExpenseCategory(
+          data['name'] as String? ?? 'Custom',
+          _categoryIcons[iconKey] ?? Icons.category_rounded,
+          _categoryColors[colorKey] ?? AppColors.primaryPurple,
+          iconKey: iconKey,
+          colorKey: colorKey,
+        );
+      }).toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _categories = [...kExpenseCategories, ...customCategories];
+        _selectExistingCategory();
+        _isLoadingCategories = false;
+      });
+    } catch (e) {
+      debugPrint('Error loading custom categories: $e');
+
+      if (mounted) {
+        setState(() {
+          _selectExistingCategory();
+          _isLoadingCategories = false;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Unable to load custom categories'),
+            backgroundColor: AppColors.expenseRed,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _showAddCategoryDialog() async {
+    final collection = _categoryCollection;
+
+    if (collection == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please log in to create custom categories'),
+        ),
+      );
+      return;
+    }
+
+    final nameController = TextEditingController();
+    String selectedIconKey = 'category';
+    String selectedColorKey = 'purple';
+    bool isSaving = false;
+    String? errorText;
+
+    final result = await showDialog<ExpenseCategory>(
+      context: context,
+      barrierDismissible: !isSaving,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, dialogSetState) {
+            return AlertDialog(
+              backgroundColor: AppColors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: const Text(
+                'Create Category',
+                style: TextStyle(
+                  color: AppColors.primaryText,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Category Name',
+                      style: TextStyle(
+                        color: AppColors.primaryText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: nameController,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: InputDecoration(
+                        hintText: 'e.g. Healthcare',
+                        filled: true,
+                        fillColor: AppColors.scaffoldBackground,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: AppColors.fieldBorder,
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: AppColors.fieldBorder,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (errorText != null) ...[
+                      const SizedBox(height: 7),
+                      Text(
+                        errorText!,
+                        style: const TextStyle(
+                          color: AppColors.expenseRed,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Choose Icon',
+                      style: TextStyle(
+                        color: AppColors.primaryText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 9,
+                      runSpacing: 9,
+                      children: _categoryIcons.entries.map((entry) {
+                        final isSelected = selectedIconKey == entry.key;
+                        final color = _categoryColors[selectedColorKey]!;
+
+                        return InkWell(
+                          onTap: () {
+                            dialogSetState(() {
+                              selectedIconKey = entry.key;
+                            });
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            height: 42,
+                            width: 42,
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? color.withOpacity(0.18)
+                                  : AppColors.lightCardBackground,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isSelected
+                                    ? color
+                                    : AppColors.cardBorder,
+                                width: isSelected ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Icon(
+                              entry.value,
+                              color: isSelected
+                                  ? color
+                                  : AppColors.secondaryText,
+                              size: 21,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Choose Color',
+                      style: TextStyle(
+                        color: AppColors.primaryText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: _categoryColors.entries.map((entry) {
+                        final isSelected = selectedColorKey == entry.key;
+
+                        return InkWell(
+                          onTap: () {
+                            dialogSetState(() {
+                              selectedColorKey = entry.key;
+                            });
+                          },
+                          borderRadius: BorderRadius.circular(30),
+                          child: Container(
+                            height: 34,
+                            width: 34,
+                            decoration: BoxDecoration(
+                              color: entry.value,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSelected
+                                    ? AppColors.primaryText
+                                    : AppColors.transparent,
+                                width: 2.5,
+                              ),
+                            ),
+                            child: isSelected
+                                ? const Icon(
+                              Icons.check_rounded,
+                              color: AppColors.white,
+                              size: 19,
+                            )
+                                : null,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 18),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.lightCardBackground,
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            height: 38,
+                            width: 38,
+                            decoration: BoxDecoration(
+                              color: _categoryColors[selectedColorKey]!
+                                  .withOpacity(0.15),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              _categoryIcons[selectedIconKey],
+                              color: _categoryColors[selectedColorKey],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              nameController.text.trim().isEmpty
+                                  ? 'Category Preview'
+                                  : nameController.text.trim(),
+                              style: const TextStyle(
+                                color: AppColors.primaryText,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving
+                      ? null
+                      : () => Navigator.pop(dialogContext),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(color: AppColors.secondaryText),
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.deepPurple,
+                    foregroundColor: AppColors.whiteText,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                    final name = nameController.text.trim();
+
+                    if (name.isEmpty) {
+                      dialogSetState(() {
+                        errorText = 'Please enter a category name';
+                      });
+                      return;
+                    }
+
+                    final alreadyExists = _categories.any(
+                          (category) =>
+                      category.name.toLowerCase() ==
+                          name.toLowerCase(),
+                    );
+
+                    if (alreadyExists) {
+                      dialogSetState(() {
+                        errorText = 'This category already exists';
+                      });
+                      return;
+                    }
+
+                    dialogSetState(() {
+                      isSaving = true;
+                      errorText = null;
+                    });
+
+                    try {
+                      final doc = await collection.add({
+                        'name': name,
+                        'iconKey': selectedIconKey,
+                        'colorKey': selectedColorKey,
+                        'createdAt': FieldValue.serverTimestamp(),
+                      });
+
+                      final category = ExpenseCategory(
+                        name,
+                        _categoryIcons[selectedIconKey]!,
+                        _categoryColors[selectedColorKey]!,
+                        iconKey: selectedIconKey,
+                        colorKey: selectedColorKey,
+                      );
+
+                      debugPrint('Custom category saved: ${doc.id}');
+
+                      if (dialogContext.mounted) {
+                        Navigator.pop(dialogContext, category);
+                      }
+                    } catch (e) {
+                      debugPrint('Error saving category: $e');
+
+                      dialogSetState(() {
+                        isSaving = false;
+                        errorText = 'Unable to save category. Try again.';
+                      });
+                    }
+                  },
+                  child: isSaving
+                      ? const SizedBox(
+                    height: 17,
+                    width: 17,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.white,
+                    ),
+                  )
+                      : const Text('Save Category'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    // Do not dispose nameController here.
+    // The dialog's TextField may still be completing its teardown.
+
+    if (result != null && mounted) {
+      setState(() {
+        _categories.add(result);
+        _selectedCategory = result;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Custom category created successfully'),
+          backgroundColor: AppColors.incomeGreen,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   String _formatDate(DateTime date) {
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
 
     return '${date.day} ${months[date.month - 1]} ${date.year}';
@@ -130,9 +657,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       context: context,
       backgroundColor: AppColors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(22),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (context) {
         return Padding(
@@ -205,11 +730,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
           padding: const EdgeInsets.symmetric(vertical: 18),
           child: Column(
             children: [
-              Icon(
-                icon,
-                color: AppColors.deepPurple,
-                size: 27,
-              ),
+              Icon(icon, color: AppColors.deepPurple, size: 27),
               const SizedBox(height: 8),
               Text(
                 title,
@@ -243,10 +764,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               ),
             ),
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 4,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
                 color: AppColors.lightCardBackground,
                 borderRadius: BorderRadius.circular(10),
@@ -276,10 +794,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 padding: const EdgeInsets.symmetric(vertical: 19),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(13),
-                  border: Border.all(
-                    color: AppColors.fieldBorder,
-                    width: 1,
-                  ),
+                  border: Border.all(color: AppColors.fieldBorder, width: 1),
                 ),
                 child: const Column(
                   children: [
@@ -318,9 +833,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               decoration: BoxDecoration(
                 color: AppColors.lightCardBackground,
                 borderRadius: BorderRadius.circular(13),
-                border: Border.all(
-                  color: AppColors.fieldBorder,
-                ),
+                border: Border.all(color: AppColors.fieldBorder),
               ),
               child: Stack(
                 children: [
@@ -346,8 +859,6 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                       ),
                     ),
                   ),
-
-                  // Edit and delete image buttons
                   Positioned(
                     top: 12,
                     right: 12,
@@ -409,7 +920,10 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     );
   }
 
-  void _submit() {
+  // Save expense to Firestore before showing success or navigating back.
+  Future<void> _submit() async {
+    if (_isSaving) return;
+
     FocusScope.of(context).unfocus();
 
     if (!_formKey.currentState!.validate()) return;
@@ -430,6 +944,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
 
     final selectedCategory = _selectedCategory!;
     final amount = double.parse(_amountController.text.trim());
+
     final expenseData = {
       'amount': amount,
       'title': _titleController.text.trim(),
@@ -440,7 +955,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     };
 
     final expense = Expense(
-      id: DateTime.now().microsecondsSinceEpoch,
+      id: widget.expense?.id ?? DateTime.now().microsecondsSinceEpoch,
       amount: amount,
       title: _titleController.text.trim(),
       category: selectedCategory.name == 'Other'
@@ -452,23 +967,68 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       receiptImage: _receiptImage?.path,
     );
 
-    ExpenseDataService.instance.addExpense(expense);
+    setState(() {
+      _isSaving = true;
+    });
 
-    debugPrint('Expense added: $expenseData');
+    try {
+      // Access the existing ExpenseDataService through Provider.
+      final expenseService = context.read<ExpenseDataService>();
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Expense added successfully'),
-        backgroundColor: AppColors.incomeGreen,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+      if (widget.expense == null) {
+        await expenseService.addExpense(expense);
+      } else {
+        await expenseService.updateExpense(expense);
+      }
+
+      debugPrint(
+        widget.expense == null
+            ? 'Expense added: $expenseData'
+            : 'Expense updated: $expenseData',
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.expense == null
+                ? 'Expense added successfully'
+                : 'Expense updated successfully',
+          ),
+          backgroundColor: AppColors.incomeGreen,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
-      ),
-    );
+      );
 
-    Navigator.pop(context, expenseData);
+      Navigator.pop(context, widget.expense == null ? expenseData : expense);
+    } catch (e) {
+      debugPrint('Error saving expense: $e');
 
+      if (!mounted) return;
+
+      setState(() {
+        _isSaving = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.expense == null
+                ? 'Unable to save expense. Please try again.'
+                : 'Unable to update expense. Please try again.',
+          ),
+          backgroundColor: AppColors.expenseRed,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+    }
   }
 
   InputDecoration _inputDecoration({
@@ -489,14 +1049,8 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       suffixIcon: suffixIcon,
       filled: true,
       fillColor: AppColors.scaffoldBackground,
-      hintStyle: const TextStyle(
-        color: AppColors.hintText,
-        fontSize: 13,
-      ),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 13,
-        vertical: 12,
-      ),
+      hintStyle: const TextStyle(color: AppColors.hintText, fontSize: 13),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
       isDense: true,
       border: border(AppColors.fieldBorder),
       enabledBorder: border(AppColors.fieldBorder),
@@ -518,11 +1072,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               color: AppColors.lightPurple,
               borderRadius: BorderRadius.circular(11),
             ),
-            child: Icon(
-              icon,
-              color: AppColors.deepPurple,
-              size: 19,
-            ),
+            child: Icon(icon, color: AppColors.deepPurple, size: 19),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -661,16 +1211,20 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                           color: AppColors.white.withOpacity(0.15),
                           borderRadius: BorderRadius.circular(20),
                         ),
-                        child: const Row(
+                        child: Row(
                           children: [
                             Icon(
-                              Icons.edit_note_rounded,
+                              widget.expense == null
+                                  ? Icons.edit_note_rounded
+                                  : Icons.edit_rounded,
                               color: AppColors.whiteText,
                               size: 16,
                             ),
                             SizedBox(width: 5),
                             Text(
-                              'NEW ENTRY',
+                              widget.expense == null
+                                  ? 'NEW ENTRY'
+                                  : 'EDIT ENTRY',
                               style: TextStyle(
                                 color: AppColors.whiteText,
                                 fontSize: 10,
@@ -684,8 +1238,8 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                     ],
                   ),
                   const SizedBox(height: 21),
-                  const Text(
-                    'Add New Expense',
+                  Text(
+                    widget.expense == null ? 'Add New Expense' : 'Edit Expense',
                     style: TextStyle(
                       color: AppColors.whiteText,
                       fontSize: 24,
@@ -749,10 +1303,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 9,
-                  vertical: 5,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 decoration: BoxDecoration(
                   color: AppColors.lightPurple,
                   borderRadius: BorderRadius.circular(20),
@@ -771,10 +1322,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
           const SizedBox(height: 13),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(
-              horizontal: 13,
-              vertical: 12,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
             decoration: BoxDecoration(
               color: AppColors.lightCardBackground,
               borderRadius: BorderRadius.circular(14),
@@ -857,10 +1405,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               SizedBox(width: 6),
               Text(
                 'Enter the total amount of your expense.',
-                style: TextStyle(
-                  color: AppColors.secondaryText,
-                  fontSize: 10,
-                ),
+                style: TextStyle(color: AppColors.secondaryText, fontSize: 10),
               ),
             ],
           ),
@@ -887,7 +1432,9 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               color: AppColors.deepPurple,
             ),
             decoration: _inputDecoration(
-              hint: 'Select expense category',
+              hint: _isLoadingCategories
+                  ? 'Loading categories...'
+                  : 'Select expense category',
               prefixIcon: const Icon(
                 Icons.category_rounded,
                 color: AppColors.primaryPurple,
@@ -897,16 +1444,12 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
             borderRadius: BorderRadius.circular(14),
             dropdownColor: AppColors.white,
             selectedItemBuilder: (context) {
-              return kExpenseCategories.map((category) {
+              return _categories.map((category) {
                 return Align(
                   alignment: Alignment.centerLeft,
                   child: Row(
                     children: [
-                      Icon(
-                        category.icon,
-                        color: category.color,
-                        size: 16,
-                      ),
+                      Icon(category.icon, color: category.color, size: 16),
                       const SizedBox(width: 8),
                       Text(
                         category.name,
@@ -921,7 +1464,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 );
               }).toList();
             },
-            items: kExpenseCategories.map((category) {
+            items: _categories.map((category) {
               return DropdownMenuItem<ExpenseCategory>(
                 value: category,
                 child: Row(
@@ -952,7 +1495,9 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 ),
               );
             }).toList(),
-            onChanged: (value) {
+            onChanged: _isLoadingCategories
+                ? null
+                : (value) {
               setState(() {
                 _selectedCategory = value;
               });
@@ -963,6 +1508,22 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               }
               return null;
             },
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _showAddCategoryDialog,
+              icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+              label: const Text('Create Custom Category'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.deepPurple,
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -992,10 +1553,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
             controller: _titleController,
             textCapitalization: TextCapitalization.sentences,
             textInputAction: TextInputAction.next,
-            style: const TextStyle(
-              color: AppColors.primaryText,
-              fontSize: 13,
-            ),
+            style: const TextStyle(color: AppColors.primaryText, fontSize: 13),
             decoration: _inputDecoration(
               hint: 'e.g. Lunch with friends',
               prefixIcon: const Icon(
@@ -1078,10 +1636,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppColors.lightCardBackground,
                   borderRadius: BorderRadius.circular(10),
@@ -1104,11 +1659,9 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
             maxLines: 2,
             maxLength: 200,
             textCapitalization: TextCapitalization.sentences,
-            style: const TextStyle(
-              color: AppColors.primaryText,
-              fontSize: 13,
-            ),
-            decoration: _inputDecoration(
+            style: const TextStyle(color: AppColors.primaryText, fontSize: 13),
+            decoration:
+            _inputDecoration(
               hint: 'Anything you want to remember...',
               prefixIcon: const Padding(
                 padding: EdgeInsets.only(bottom: 25),
@@ -1139,10 +1692,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       height: 51,
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [
-            AppColors.primaryPurple,
-            AppColors.darkPurple,
-          ],
+          colors: [AppColors.primaryPurple, AppColors.darkPurple],
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
         ),
@@ -1159,33 +1709,53 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
         color: AppColors.transparent,
         borderRadius: BorderRadius.circular(15),
         child: InkWell(
-          onTap: _submit,
+          onTap: _isSaving ? null : _submit,
           borderRadius: BorderRadius.circular(15),
           splashColor: AppColors.white.withOpacity(0.2),
-          child: const Row(
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
-                Icons.add_rounded,
-                color: AppColors.whiteText,
-                size: 22,
-              ),
-              SizedBox(width: 8),
+              if (_isSaving)
+                const SizedBox(
+                  height: 19,
+                  width: 19,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.whiteText,
+                  ),
+                )
+              else
+                Icon(
+                  widget.expense == null
+                      ? Icons.add_rounded
+                      : Icons.edit_rounded,
+                  color: AppColors.whiteText,
+                  size: 22,
+                ),
+              const SizedBox(width: 8),
               Text(
-                'Add Expense',
-                style: TextStyle(
+                _isSaving
+                    ? (widget.expense == null
+                    ? 'Saving Expense...'
+                    : 'Updating Expense...')
+                    : (widget.expense == null
+                    ? 'Add Expense'
+                    : 'Update Expense'),
+                style: const TextStyle(
                   color: AppColors.whiteText,
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.3,
                 ),
               ),
-              SizedBox(width: 6),
-              Icon(
-                Icons.arrow_forward_rounded,
-                color: AppColors.whiteText,
-                size: 17,
-              ),
+              if (!_isSaving) ...[
+                const SizedBox(width: 6),
+                const Icon(
+                  Icons.arrow_forward_rounded,
+                  color: AppColors.whiteText,
+                  size: 17,
+                ),
+              ],
             ],
           ),
         ),
@@ -1205,8 +1775,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
         child: GestureDetector(
           onTap: () => FocusScope.of(context).unfocus(),
           child: SingleChildScrollView(
-            keyboardDismissBehavior:
-            ScrollViewKeyboardDismissBehavior.onDrag,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

@@ -1,82 +1,129 @@
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:spendora/screens/monthly_report_screen/monthly_report_screen.dart';
+import 'package:spendora/services/notification_data_service.dart';
 import 'package:spendora/utils/app_colors.dart';
 
 class _NotificationItem {
+  final String id;
   final String title;
   final String message;
   final String time;
   final IconData icon;
   final Color color;
-  final WidgetBuilder? destination;
-  bool isRead;
+  final bool isRead;
 
-  _NotificationItem({
+  const _NotificationItem({
+    required this.id,
     required this.title,
     required this.message,
     required this.time,
     required this.icon,
     required this.color,
-    this.destination,
-    this.isRead = false,
+    required this.isRead,
   });
+
+  factory _NotificationItem.fromDocument(
+      QueryDocumentSnapshot<Map<String, dynamic>> document,
+      ) {
+    final data = document.data();
+    final type = data['type'] as String? ?? 'expense';
+
+    IconData icon;
+    Color color;
+
+    switch (type) {
+      case 'budget_80':
+        icon = Icons.notifications_active_rounded;
+        color = AppColors.warningOrange;
+        break;
+
+      case 'budget_90':
+        icon = Icons.account_balance_wallet_rounded;
+        color = AppColors.warningOrange;
+        break;
+
+      case 'budget_exceeded':
+        icon = Icons.warning_rounded;
+        color = AppColors.expenseRed;
+        break;
+
+      default:
+        icon = Icons.receipt_long_rounded;
+        color = AppColors.primaryPurple;
+    }
+
+    final timestamp = data['createdAt'];
+    final date = timestamp is Timestamp ? timestamp.toDate() : null;
+
+    return _NotificationItem(
+      id: document.id,
+      title: data['title'] as String? ?? 'Notification',
+      message: data['message'] as String? ?? '',
+      time: _formatTime(date),
+      icon: icon,
+      color: color,
+      isRead: data['isRead'] as bool? ?? false,
+    );
+  }
+
+  static String _formatTime(DateTime? date) {
+    if (date == null) return 'Just now';
+
+    final difference = DateTime.now().difference(date);
+
+    if (difference.isNegative || difference.inMinutes < 1) {
+      return 'Just now';
+    }
+
+    if (difference.inMinutes < 60) {
+      return '${difference.inMinutes}m ago';
+    }
+
+    if (difference.inHours < 24) {
+      return '${difference.inHours}h ago';
+    }
+
+    if (difference.inDays < 7) {
+      return '${difference.inDays}d ago';
+    }
+
+    return '${date.day.toString().padLeft(2, '0')}/'
+        '${date.month.toString().padLeft(2, '0')}/'
+        '${date.year}';
+  }
 }
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
 
   @override
-  State<NotificationsScreen> createState() => _NotificationsScreenState();
+  State<NotificationsScreen> createState() =>
+      _NotificationsScreenState();
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  // TODO: replace with real notifications from your data source
-  final List<_NotificationItem> _notifications = [
-    _NotificationItem(
-      title: 'Budget Alert',
-      message: 'You are close to your monthly budget (90%).',
-      time: '2h ago',
-      icon: Icons.notifications_active_rounded,
-      color: AppColors.warningOrange,
-    ),
-    _NotificationItem(
-      title: 'Expense Added',
-      message: '₹250 for Lunch',
-      time: '3h ago',
-      icon: Icons.receipt_long_rounded,
-      color: AppColors.primaryPurple,
-    ),
-    _NotificationItem(
-      title: 'Monthly Report',
-      message: 'Your September report is ready!',
-      time: '1d ago',
-      icon: Icons.bar_chart_rounded,
-      color: AppColors.incomeGreen,
-      destination: (_) => const MonthlyReportScreen(),
-      isRead: true,
-    ),
-  ];
+  final NotificationDataService _notificationService =
+      NotificationDataService.instance;
 
-  void _markAllRead() {
-    setState(() {
-      for (final n in _notifications) {
-        n.isRead = true;
-      }
-    });
+  Future<void> _markAllRead() async {
+    await _notificationService.markAllAsRead();
   }
 
-  void _openNotification(_NotificationItem item) {
-    setState(() => item.isRead = true);
-    if (item.destination != null) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: item.destination!),
-      );
+  Future<void> _openNotification(_NotificationItem item) async {
+    if (!item.isRead) {
+      await _notificationService.markAsRead(item.id);
     }
+  }
+
+  Future<void> _deleteNotification(String id) async {
+    await _notificationService.deleteNotification(id);
   }
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+
     return Scaffold(
       backgroundColor: AppColors.scaffoldBackground,
       body: Column(
@@ -85,19 +132,66 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           Expanded(
             child: Transform.translate(
               offset: const Offset(0, -24),
-              child: _notifications.isEmpty
-                  ? _buildEmptyState()
-                  : ListView.separated(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                itemCount: _notifications.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 12),
-                itemBuilder: (context, index) {
-                  final item = _notifications[index];
-                  return _NotificationCard(
-                    item: item,
-                    onTap: () => _openNotification(item),
-                    onDismissed: () {
-                      setState(() => _notifications.removeAt(index));
+              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: _notificationService.watchNotifications(),
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    debugPrint('NOTIFICATION STREAM ERROR: ${snapshot.error}');
+
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          'Error: ${snapshot.error}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: AppColors.secondaryText,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+
+                  if (snapshot.connectionState ==
+                      ConnectionState.waiting &&
+                      !snapshot.hasData) {
+                    return const Center(
+                      child: CircularProgressIndicator(
+                        color: AppColors.primaryPurple,
+                      ),
+                    );
+                  }
+
+                  final documents = snapshot.data?.docs ?? [];
+
+                  if (documents.isEmpty) {
+                    return _buildEmptyState();
+                  }
+
+                  final notifications = documents
+                      .map(_NotificationItem.fromDocument)
+                      .toList();
+
+                  return ListView.separated(
+                    padding: EdgeInsets.fromLTRB(
+                      width * 0.05,
+                      0,
+                      width * 0.05,
+                      24,
+                    ),
+                    itemCount: notifications.length,
+                    separatorBuilder: (_, __) =>
+                    const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      final item = notifications[index];
+
+                      return _NotificationCard(
+                        item: item,
+                        onTap: () => _openNotification(item),
+                        onDismissed: () {
+                          _deleteNotification(item.id);
+                        },
+                      );
                     },
                   );
                 },
@@ -114,7 +208,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       width: double.infinity,
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          colors: [AppColors.darkPurple, AppColors.primaryPurple],
+          colors: [
+            AppColors.darkPurple,
+            AppColors.primaryPurple,
+          ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -155,7 +252,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.arrow_back, color: AppColors.whiteText),
+                  icon: const Icon(
+                    Icons.arrow_back,
+                    color: AppColors.whiteText,
+                  ),
                   onPressed: () => Navigator.pop(context),
                 ),
                 const SizedBox(width: 4),
@@ -214,7 +314,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           const SizedBox(height: 6),
           const Text(
             "You're all caught up!",
-            style: TextStyle(fontSize: 13, color: AppColors.secondaryText),
+            style: TextStyle(
+              fontSize: 13,
+              color: AppColors.secondaryText,
+            ),
           ),
         ],
       ),
@@ -236,7 +339,7 @@ class _NotificationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Dismissible(
-      key: ObjectKey(item),
+      key: ValueKey(item.id),
       direction: DismissDirection.endToStart,
       onDismissed: (_) => onDismissed(),
       background: Container(
@@ -246,8 +349,10 @@ class _NotificationCard extends StatelessWidget {
           color: AppColors.expenseRed,
           borderRadius: BorderRadius.circular(18),
         ),
-        child: const Icon(Icons.delete_outline_rounded,
-            color: AppColors.whiteText),
+        child: const Icon(
+          Icons.delete_outline_rounded,
+          color: AppColors.whiteText,
+        ),
       ),
       child: GestureDetector(
         onTap: onTap,
@@ -276,7 +381,11 @@ class _NotificationCard extends StatelessWidget {
                   color: item.color.withOpacity(0.15),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(item.icon, size: 22, color: item.color),
+                child: Icon(
+                  item.icon,
+                  size: 22,
+                  color: item.color,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -295,6 +404,7 @@ class _NotificationCard extends StatelessWidget {
                             ),
                           ),
                         ),
+                        const SizedBox(width: 6),
                         Text(
                           item.time,
                           style: const TextStyle(

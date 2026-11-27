@@ -1,5 +1,11 @@
+import 'package:spendora/screens/profile_screen/profile_screen.dart';
+import 'package:spendora/screens/settings_screen/change_password_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:spendora/screens/settings_screen/notification_preferences_screen.dart';
+import 'package:spendora/screens/settings_screen/privacy_policy_screen.dart';
+import 'package:spendora/screens/settings_screen/terms_conditions_screen.dart';
 import 'package:spendora/utils/app_colors.dart';
+import 'package:spendora/screens/settings_screen/delete_account_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -9,78 +15,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  String _language = 'English';
-
-  static const List<String> _languages = [
-    'English',
-    'Hindi',
-    'Marathi',
-    'Gujarati',
-  ];
-
-  void _showLanguageSheet() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.cardBorder,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Select Language',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primaryText,
-                ),
-              ),
-              const SizedBox(height: 8),
-              ..._languages.map(
-                    (lang) => ListTile(
-                  title: Text(
-                    lang,
-                    style: TextStyle(
-                      fontWeight:
-                      lang == _language ? FontWeight.w700 : FontWeight.w500,
-                      color: lang == _language
-                          ? AppColors.buttonPrimary
-                          : AppColors.primaryText,
-                    ),
-                  ),
-                  trailing: lang == _language
-                      ? const Icon(
-                    Icons.check_circle_rounded,
-                    color: AppColors.buttonPrimary,
-                  )
-                      : null,
-                  onTap: () {
-                    setState(() => _language = lang);
-                    Navigator.pop(ctx);
-                    // TODO: apply the selected language
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -92,8 +26,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
               child: Transform.translate(
-                offset: const Offset(0, -24),
-                child: _buildSettingsCard(),
+                offset: const Offset(0, 15),
+                child: _buildSettingsContent(),
               ),
             ),
           ),
@@ -148,7 +82,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.arrow_back, color: AppColors.whiteText),
+                  icon: const Icon(
+                    Icons.arrow_back,
+                    color: AppColors.whiteText,
+                  ),
                   onPressed: () => Navigator.pop(context),
                 ),
                 const SizedBox(width: 4),
@@ -168,72 +105,134 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildSettingsCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.cardBackground,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.cardBorder),
-        boxShadow: const [
-          BoxShadow(
-            color: AppColors.shadow,
-            blurRadius: 16,
-            offset: Offset(0, 6),
+  Widget _buildSettingsContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSection(
+          title: 'ACCOUNT',
+          children: [
+            _SettingsTile(
+              icon: Icons.person_outline_rounded,
+              title: 'Personal Information',
+              onTap: () {
+                Navigator.push(context, MaterialPageRoute(builder: (context) => ProfileScreen()));
+              },
+            ),
+            const _SettingsDivider(),
+            _SettingsTile(
+              icon: Icons.lock_outline_rounded,
+              title: 'Change Password',
+              onTap: () {
+                Navigator.push(context, MaterialPageRoute(builder: (context) => ChangePasswordScreen()));
+              },
+            ),
+            const _SettingsDivider(),
+            _SettingsTile(
+              icon: Icons.delete_outline_rounded,
+              title: 'Delete Account',
+              onTap: () {
+                Navigator.push(context, MaterialPageRoute(builder: (context) => DeleteAccountScreen()));
+              },
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 18),
+
+        _buildSection(
+          title: 'PREFERENCES',
+          children: [
+            _SettingsTile(
+              icon: Icons.notifications_none_rounded,
+              title: 'Notification Preferences',
+              onTap: () {
+                Navigator.push(context, MaterialPageRoute(builder: (context) => NotificationPreferencesScreen()));
+              },
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 18),
+
+        _buildSection(
+          title: 'ABOUT',
+          children: [
+            _SettingsTile(
+              icon: Icons.shield_outlined,
+              title: 'Privacy Policy',
+              onTap: () {
+                Navigator.push(context, MaterialPageRoute(builder: (context) => PrivacyPolicyScreen()));
+              },
+            ),
+            const _SettingsDivider(),
+            _SettingsTile(
+              icon: Icons.description_outlined,
+              title: 'Terms & Conditions',
+              onTap: () {
+                Navigator.push(context, MaterialPageRoute(builder: (context) => TermsConditionsScreen()));
+              },
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 18),
+
+        _buildSection(
+          title: 'ACCOUNT ACTIONS',
+          children: [
+            _SettingsTile(
+              icon: Icons.logout_rounded,
+              title: 'Logout',
+              onTap: () {
+                // TODO: show logout confirmation and sign out
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSection({
+    required String title,
+    required List<Widget> children,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 6, bottom: 10),
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1,
+              color: AppColors.secondaryText,
+            ),
           ),
-        ],
-      ),
-      child: Column(
-        children: [
-          _SettingsTile(
-            icon: Icons.person_outline_rounded,
-            title: 'Account Settings',
-            onTap: () {
-              // TODO: navigate to account settings screen
-            },
+        ),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.cardBackground,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: AppColors.cardBorder),
+            boxShadow: const [
+              BoxShadow(
+                color: AppColors.shadow,
+                blurRadius: 16,
+                offset: Offset(0, 6),
+              ),
+            ],
           ),
-          const _SettingsDivider(),
-          _SettingsTile(
-            icon: Icons.notifications_none_rounded,
-            title: 'Notification Preferences',
-            onTap: () {
-              // TODO: navigate to notification preferences screen
-            },
+          child: Column(
+            children: children,
           ),
-          const _SettingsDivider(),
-          _SettingsTile(
-            icon: Icons.cloud_upload_outlined,
-            title: 'Data Backup',
-            onTap: () {
-              // TODO: navigate to data backup screen
-            },
-          ),
-          const _SettingsDivider(),
-          _SettingsTile(
-            icon: Icons.language_rounded,
-            title: 'Language',
-            value: _language,
-            onTap: _showLanguageSheet,
-          ),
-          const _SettingsDivider(),
-          _SettingsTile(
-            icon: Icons.shield_outlined,
-            title: 'Privacy Policy',
-            onTap: () {
-              // TODO: navigate to privacy policy screen
-            },
-          ),
-          const _SettingsDivider(),
-          _SettingsTile(
-            icon: Icons.description_outlined,
-            title: 'Terms & Conditions',
-            onTap: () {
-              // TODO: navigate to terms & conditions screen
-            },
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -266,7 +265,11 @@ class _SettingsTile extends StatelessWidget {
                 color: AppColors.lightPurple,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(icon, size: 20, color: AppColors.buttonPrimary),
+              child: Icon(
+                icon,
+                size: 20,
+                color: AppColors.buttonPrimary,
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -307,7 +310,11 @@ class _SettingsDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Padding(
       padding: EdgeInsets.symmetric(horizontal: 16),
-      child: Divider(height: 1, thickness: 1, color: AppColors.divider),
+      child: Divider(
+        height: 1,
+        thickness: 1,
+        color: AppColors.divider,
+      ),
     );
   }
 }

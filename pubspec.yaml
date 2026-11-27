@@ -36,6 +36,16 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_svg: ^2.2.3
   image_picker: ^1.1.2
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
+  google_sign_in: ^7.2.0
+  pdf: ^3.11.3
+  printing: ^5.14.2
+  csv: ^6.0.0
+  share_plus: ^12.0.1
+  url_launcher: ^6.3.3
+  provider: ^6.1.5
 
 dev_dependencies:
   flutter_test:
@@ -66,6 +76,8 @@ flutter:
      - assets/images/wallet_image.png
      - assets/images/set_budget.png
      - assets/icons/google_logo.svg
+     - assets/images/avatars/female/
+     - assets/images/avatars/male/
   #   - images/a_dot_ham.jpeg
 
   # An image asset can refer to one or more resolution-specific "variants", see

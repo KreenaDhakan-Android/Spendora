@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:spendora/screens/all_expenses_screen/all_expenses_screen.dart';
 import '../utils/app_colors.dart';
 import '../services/expense_data_service.dart';
 import 'package:spendora/models/expense_model.dart';
@@ -26,7 +27,10 @@ class BottomNav extends StatelessWidget {
       screen = const DashboardScreen();
     } else if (index == 1) {
       screen = const AnalyticsScreen();
-    } else if (index == 3) {
+    } else if (index == 2) {
+      screen = const AllExpensesScreen();
+    }
+    else if (index == 3) {
       screen = const ProfileScreen();
     }
 

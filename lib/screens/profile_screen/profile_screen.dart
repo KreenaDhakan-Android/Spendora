@@ -1,5 +1,14 @@
+
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import 'package:spendora/screens/authentication/auth_screen.dart';
+import 'package:spendora/screens/about_screen/about_spendora_screen.dart';
+import 'package:spendora/screens/help_support_screen/help_support_screen.dart';
 import 'package:spendora/screens/set_budget_screen/set_budget_screen.dart';
+import 'package:spendora/screens/profile_screen/choose_avatar_screen.dart';
+import 'package:spendora/services/avatar_service.dart';
 import 'package:spendora/screens/settings_screen/settings_screen.dart';
 import 'package:spendora/utils/app_colors.dart';
 import 'package:spendora/widgets/bottom_nav.dart';
@@ -12,30 +21,185 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  // TODO: replace with real user data
-  final String _name = 'Kreena Dhakan';
-  final String _email = 'kreena@gmail.com';
+  User? get _user => FirebaseAuth.instance.currentUser;
 
-  double _budget = 30000;
-  bool _darkMode = false;
+  String get _name {
+    final name = _user?.displayName?.trim();
+    return (name == null || name.isEmpty) ? 'User' : name;
+  }
+
+  String get _email {
+    final email = _user?.email?.trim();
+    return (email == null || email.isEmpty)
+        ? 'No email available'
+        : email;
+  }
+
+  double _budget = 0;
+  bool _isBudgetLoading = true;
   bool _notifications = true;
+
+  String? _selectedAvatarId;
+
+  final Map<String, String> _avatarImages = {
+    'male_01': 'assets/images/avatars/male/male_1.png',
+    'male_02': 'assets/images/avatars/male/male_2.png',
+    'male_03': 'assets/images/avatars/male/male_3.png',
+    'male_04': 'assets/images/avatars/male/male_4.png',
+    'female_01': 'assets/images/avatars/female/female_1.png',
+    'female_02': 'assets/images/avatars/female/female_2.png',
+    'female_03': 'assets/images/avatars/female/female_3.png',
+    'female_04': 'assets/images/avatars/female/female_4.png',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSelectedAvatar();
+    _loadBudget();
+  }
+
+  // ---------------- LOAD AVATAR ----------------
+
+  Future<void> _loadSelectedAvatar() async {
+    try {
+      final avatarId = await AvatarService.getSelectedAvatar();
+
+      if (!mounted) return;
+
+      setState(() {
+        _selectedAvatarId = avatarId;
+      });
+    } catch (e) {
+      debugPrint('Error loading selected avatar: $e');
+    }
+  }
+
+  // ---------------- LOAD MONTHLY BUDGET ----------------
+
+  Future<void> _loadBudget() async {
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      if (!mounted) return;
+
+      setState(() {
+        _isBudgetLoading = false;
+      });
+      return;
+    }
+
+    try {
+      final now = DateTime.now();
+
+      final monthKey =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}';
+
+      final document = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('budgets')
+          .doc(monthKey)
+          .get();
+
+      if (!mounted) return;
+
+      setState(() {
+        _budget = document.exists
+            ? (document.data()?['amount'] as num?)?.toDouble() ?? 0
+            : 0;
+
+        _isBudgetLoading = false;
+      });
+    } catch (e) {
+      debugPrint('Error loading budget: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        _isBudgetLoading = false;
+      });
+    }
+  }
+
+  // ---------------- OPEN SET BUDGET ----------------
 
   Future<void> _openSetBudget() async {
     final result = await Navigator.push<double>(
       context,
-      MaterialPageRoute(builder: (_) => const SetBudgetScreen()),
+      MaterialPageRoute(
+        builder: (_) => const SetBudgetScreen(),
+      ),
     );
+
+    if (!mounted) return;
+
     if (result != null) {
-      setState(() => _budget = result);
+      setState(() {
+        _budget = result;
+        _isBudgetLoading = false;
+      });
     }
   }
+
+  // ---------------- OPEN AVATAR PICKER ----------------
+
+  Future<void> _openAvatarPicker() async {
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const ChooseAvatarScreen(),
+      ),
+    );
+
+    if (!mounted) return;
+
+    if (result != null) {
+      setState(() {
+        _selectedAvatarId = result;
+      });
+    }
+  }
+
+  // ---------------- LOGOUT ----------------
+
+  Future<void> _logout() async {
+    try {
+      await FirebaseAuth.instance.signOut();
+
+      if (!mounted) return;
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (context) => const AuthScreen(),
+        ),
+            (route) => false,
+      );
+    } catch (e) {
+      debugPrint('Logout error: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Unable to logout. Please try again.',
+          ),
+        ),
+      );
+    }
+  }
+
+  // ---------------- CONFIRM LOGOUT ----------------
 
   void _confirmLogout() {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+        ),
         title: const Text(
           'Logout',
           style: TextStyle(
@@ -45,20 +209,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         content: const Text(
           'Are you sure you want to logout?',
-          style: TextStyle(color: AppColors.secondaryText),
+          style: TextStyle(
+            color: AppColors.secondaryText,
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text(
               'Cancel',
-              style: TextStyle(color: AppColors.secondaryText),
+              style: TextStyle(
+                color: AppColors.secondaryText,
+              ),
             ),
           ),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              // TODO: clear session and navigate to login screen
+              await _logout();
             },
             child: const Text(
               'Logout',
@@ -73,91 +241,104 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  // ---------------- BUILD ----------------
+
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final horizontalPadding = screenWidth * 0.05;
+
     return Scaffold(
       backgroundColor: AppColors.scaffoldBackground,
       bottomNavigationBar: BottomNav(
         selectedIndex: 3,
         onItemTapped: (_) {},
       ),
-      body: Column(
-        children: [
-          _buildHeader(context),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-              child: Column(
-                children: [
-                  Transform.translate(
-                    offset: const Offset(0, -50),
-                    child: _buildProfileCard(),
-                  ),
-                  Transform.translate(
-                    offset: const Offset(0, -26),
-                    child: _buildMenuCard(),
-                  ),
-                  Transform.translate(
-                    offset: const Offset(0, -10),
-                    child: const Text(
+      body: SingleChildScrollView(
+        child: Column(
+          children: [
+            _buildHeader(context),
+
+            Transform.translate(
+              offset: const Offset(0, -65),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: horizontalPadding,
+                ),
+                child: Column(
+                  children: [
+                    _buildProfileCard(),
+                    const SizedBox(height: 20),
+                    _buildMenuCard(),
+                    const SizedBox(height: 20),
+                    const Text(
                       'Spendora • Spend Smarter. Save Better.',
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12,
                         color: AppColors.lightText,
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+
+            const SizedBox(height: 0),
+          ],
+        ),
       ),
     );
   }
 
+  // ---------------- HEADER ----------------
+
   Widget _buildHeader(BuildContext context) {
     return Container(
       width: double.infinity,
+      height: MediaQuery.of(context).size.height * 0.29,
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          colors: [AppColors.darkPurple, AppColors.primaryPurple],
+          colors: [
+            AppColors.darkPurple,
+            AppColors.primaryPurple,
+          ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
       ),
       child: Stack(
+        clipBehavior: Clip.none,
         children: [
           Positioned(
-            top: -30,
-            right: -20,
+            top: -45,
+            right: -25,
             child: Container(
-              width: 120,
-              height: 120,
+              width: 170,
+              height: 170,
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
                 color: AppColors.white.withOpacity(0.08),
+                shape: BoxShape.circle,
               ),
             ),
           ),
           Positioned(
-            bottom: 20,
-            left: -30,
+            bottom: 10,
+            left: -45,
             child: Container(
-              width: 90,
-              height: 90,
+              width: 140,
+              height: 140,
               decoration: BoxDecoration(
+                color: AppColors.white.withOpacity(0.07),
                 shape: BoxShape.circle,
-                color: AppColors.white.withOpacity(0.06),
               ),
             ),
           ),
           Padding(
             padding: EdgeInsets.only(
               top: MediaQuery.of(context).padding.top + 12,
-              left: 20,
-              right: 8,
-              bottom: 70,
+              left: 22,
+              right: 12,
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -166,18 +347,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   'Profile',
                   style: TextStyle(
                     color: AppColors.whiteText,
-                    fontSize: 20,
+                    fontSize: 23,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 IconButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const SettingsScreen(),
+                      ),
+                    );
+                  },
                   icon: const Icon(
                     Icons.settings_outlined,
                     color: AppColors.whiteText,
+                    size: 27,
                   ),
-                  onPressed: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (context) => SettingsScreen()));
-                  },
                 ),
               ],
             ),
@@ -187,85 +374,177 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  // ---------------- PROFILE CARD ----------------
+
   Widget _buildProfileCard() {
+    final photoUrl = _user?.photoURL;
+    final screenWidth = MediaQuery.of(context).size.width;
+
+    final avatarRadius = screenWidth * 0.14;
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
       decoration: BoxDecoration(
         color: AppColors.cardBackground,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.cardBorder),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: AppColors.cardBorder,
+        ),
         boxShadow: const [
           BoxShadow(
             color: AppColors.shadow,
-            blurRadius: 16,
-            offset: Offset(0, 6),
+            blurRadius: 18,
+            offset: Offset(0, 7),
           ),
         ],
       ),
       child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                colors: [AppColors.primaryPurple, AppColors.deepPurple],
-              ),
-            ),
-            child: CircleAvatar(
-              radius: 44,
-              backgroundColor: AppColors.lightPurple,
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/profile.png',
-                  width: 88,
-                  height: 88,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => const Icon(
-                    Icons.person_rounded,
-                    size: 52,
-                    color: AppColors.primaryPurple,
+          Transform.translate(
+            offset: const Offset(0, -45),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: (avatarRadius * 2) + 8,
+                  height: (avatarRadius * 2) + 8,
+                  padding: const EdgeInsets.all(4),
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      colors: [
+                        AppColors.primaryPurple,
+                        AppColors.deepPurple,
+                      ],
+                    ),
+                  ),
+                  child: ClipOval(
+                    child: SizedBox(
+                      width: avatarRadius * 2,
+                      height: avatarRadius * 2,
+                      child: _selectedAvatarId != null &&
+                          _avatarImages.containsKey(_selectedAvatarId)
+                          ? Image.asset(
+                        _avatarImages[_selectedAvatarId]!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) {
+                          return _buildDefaultProfileImage(
+                            avatarRadius,
+                          );
+                        },
+                      )
+                          : photoUrl != null && photoUrl.isNotEmpty
+                          ? Image.network(
+                        photoUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) {
+                          return _buildDefaultProfileImage(
+                            avatarRadius,
+                          );
+                        },
+                      )
+                          : _buildDefaultProfileImage(avatarRadius),
+                    ),
                   ),
                 ),
-              ),
+
+                Positioned(
+                  bottom: 2,
+                  right: -3,
+                  child: Material(
+                    color: AppColors.lightPurple,
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      onTap: _openAvatarPicker,
+                      customBorder: const CircleBorder(),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.cardBackground,
+                            width: 3,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.camera_alt_rounded,
+                          size: 19,
+                          color: AppColors.buttonPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            _name,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.primaryText,
+
+          Transform.translate(
+            offset: const Offset(0, -32),
+            child: Column(
+              children: [
+                Text(
+                  _name,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryText,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  _email,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.secondaryText,
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            _email,
-            style: const TextStyle(
-              fontSize: 13,
-              color: AppColors.secondaryText,
-            ),
-          ),
+
+          const SizedBox(height: 0),
         ],
       ),
     );
   }
 
+  Widget _buildDefaultProfileImage(double radius) {
+    return Image.asset(
+      'assets/images/profile.png',
+      width: radius * 2,
+      height: radius * 2,
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) {
+        return Icon(
+          Icons.person_rounded,
+          size: radius,
+          color: AppColors.primaryPurple,
+        );
+      },
+    );
+  }
+
+  // ---------------- MENU CARD ----------------
+
   Widget _buildMenuCard() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
         color: AppColors.cardBackground,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.cardBorder),
+        borderRadius: BorderRadius.circular(25),
+        border: Border.all(
+          color: AppColors.cardBorder,
+        ),
         boxShadow: const [
           BoxShadow(
             color: AppColors.shadow,
-            blurRadius: 16,
-            offset: Offset(0, 6),
+            blurRadius: 18,
+            offset: Offset(0, 7),
           ),
         ],
       ),
@@ -278,23 +557,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '₹${_budget.toStringAsFixed(0)}',
+                  _isBudgetLoading
+                      ? 'Loading...'
+                      : '₹${_budget.toStringAsFixed(0)}',
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                     color: AppColors.primaryText,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Container(
-                  padding: const EdgeInsets.all(5),
+                  padding: const EdgeInsets.all(7),
                   decoration: const BoxDecoration(
                     color: AppColors.lightPurple,
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(
                     Icons.edit_rounded,
-                    size: 14,
+                    size: 15,
                     color: AppColors.buttonPrimary,
                   ),
                 ),
@@ -302,24 +583,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             onTap: _openSetBudget,
           ),
+
           const _MenuDivider(),
-          _MenuTile(
-            icon: Icons.dark_mode_outlined,
-            title: 'Dark Mode',
-            trailing: Switch(
-              value: _darkMode,
-              activeColor: AppColors.white,
-              activeTrackColor: AppColors.buttonPrimary,
-              inactiveThumbColor: AppColors.white,
-              inactiveTrackColor: AppColors.disabledButton,
-              onChanged: (v) {
-                setState(() => _darkMode = v);
-                // TODO: apply theme change
-              },
-            ),
-            onTap: () => setState(() => _darkMode = !_darkMode),
-          ),
-          const _MenuDivider(),
+
           _MenuTile(
             icon: Icons.notifications_none_rounded,
             title: 'Notifications',
@@ -329,11 +595,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
               activeTrackColor: AppColors.buttonPrimary,
               inactiveThumbColor: AppColors.white,
               inactiveTrackColor: AppColors.disabledButton,
-              onChanged: (v) => setState(() => _notifications = v),
+              onChanged: (value) {
+                setState(() => _notifications = value);
+              },
             ),
-            onTap: () => setState(() => _notifications = !_notifications),
+            onTap: () {
+              setState(() => _notifications = !_notifications);
+            },
           ),
+
           const _MenuDivider(),
+
           _MenuTile(
             icon: Icons.info_outline_rounded,
             title: 'About Spendora',
@@ -342,10 +614,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: AppColors.lightText,
             ),
             onTap: () {
-              // TODO: navigate to about screen
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const AboutSpendoraScreen(),
+                ),
+              );
             },
           ),
+
           const _MenuDivider(),
+
           _MenuTile(
             icon: Icons.help_outline_rounded,
             title: 'Help & Support',
@@ -354,10 +633,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: AppColors.lightText,
             ),
             onTap: () {
-              // TODO: navigate to help screen
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => HelpSupportScreen(),
+                ),
+              );
             },
           ),
+
           const _MenuDivider(),
+
           _MenuTile(
             icon: Icons.logout_rounded,
             title: 'Logout',
@@ -370,6 +656,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 }
+
+// ---------------- MENU TILE ----------------
 
 class _MenuTile extends StatelessWidget {
   final IconData icon;
@@ -390,24 +678,30 @@ class _MenuTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool isDanger = color == AppColors.expenseRed;
+    final isDanger = color == AppColors.expenseRed;
+
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 11,
+        ),
         child: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(9),
               decoration: BoxDecoration(
                 color: iconBackground,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(13),
               ),
               child: Icon(
                 icon,
-                size: 20,
-                color: isDanger ? AppColors.expenseRed : AppColors.buttonPrimary,
+                size: 21,
+                color: isDanger
+                    ? AppColors.expenseRed
+                    : AppColors.buttonPrimary,
               ),
             ),
             const SizedBox(width: 14),
@@ -429,6 +723,8 @@ class _MenuTile extends StatelessWidget {
   }
 }
 
+// ---------------- DIVIDER ----------------
+
 class _MenuDivider extends StatelessWidget {
   const _MenuDivider();
 
@@ -436,7 +732,11 @@ class _MenuDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Padding(
       padding: EdgeInsets.symmetric(horizontal: 16),
-      child: Divider(height: 1, thickness: 1, color: AppColors.divider),
+      child: Divider(
+        height: 1,
+        thickness: 1,
+        color: AppColors.divider,
+      ),
     );
   }
 }
