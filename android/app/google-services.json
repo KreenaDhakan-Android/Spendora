@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "681547694664",
+    "project_id": "spendora-ece41",
+    "storage_bucket": "spendora-ece41.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:681547694664:android:2aaa98b6ff50aab6860e7d",
+        "android_client_info": {
+          "package_name": "com.example.spendora"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "681547694664-7g3tpbksu0sg1cgj46oclgb80m8geccb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.spendora",
+            "certificate_hash": "b8cba3efe8c2bd52fd169414ffa38cdf34813378"
+          }
+        },
+        {
+          "client_id": "681547694664-89fbh7m39vtde21o8h1ffmvo96r3v8gd.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBF_jfdhLWvqyBsLLyZCBdAhnJUlFCZO5k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "681547694664-89fbh7m39vtde21o8h1ffmvo96r3v8gd.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
